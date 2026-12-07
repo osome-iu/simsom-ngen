@@ -65,9 +65,12 @@ set; they are not necessarily the final public terminology or grouping.
 | Group | Inputs | Current validation or interpretation |
 | --- | --- | --- |
 | Execution | MPI process count | Integer from 4 through 64 |
-| Population | Normal-user count; bad-actor count | Nonnegative integers; total population must be greater than zero |
-| Participation | Normal and bad-actor lurker ratios | Values from 0 through less than 1 |
+| Population | Normal-user count; counts for additional default or custom user types | Nonnegative integers; total population must be greater than zero |
+| User types | Fill an add-user-type card using a Bad actor preset or custom values; add and remove types in advanced configuration | Types appear in the active list after being added; custom types start with the Normal model settings; any type can be removed and Normal can be restored |
+| Participation | Lurker ratio for each configured user type | Values from 0 through less than 1 |
 | User quality | Quality-distribution weight and lambda slope for each user type | Weight from 0–1; positive slope |
+| Activity | Minimum and maximum activity level for each user type | Positive values; maximum at least minimum |
+| Cross-type following | Link-generation method, density and follower preference exponent for each user type | No links or follower-weighted links; nonnegative density and positive exponent |
 | Feed construction | Feed size; inventory-size multiplier; out-of-network ratio | Positive multiplier; ratio from 0–1 |
 | Candidate lookback | Engagement lookback as a population multiplier | Positive number |
 | Action behavior | Mean and standard deviation for like, post, repost, reply, and quote | Two nonnegative numbers per action type |
@@ -77,9 +80,10 @@ set; they are not necessarily the final public terminology or grouping.
 | Termination | Stop at an average-actions-per-user limit; stop on average-quality convergence; convergence threshold and EMA rho | At least one stopping or convergence criterion must remain enabled |
 | Completion | Dump database on termination | Boolean |
 
-Population counts, the two stopping-criterion toggles, the
+The Normal-user count, the two stopping-criterion toggles, the
 average-actions-per-user limit, and the MPI process count remain visible in the
-main launch area. The other editable values are grouped in a collapsible
+main launch area. Counts and model settings for additional user types are
+shown in the active list after the user adds them in the collapsible
 **Advanced configuration** section.
 
 ### 3.3 Analysis and visualization controls
@@ -87,7 +91,8 @@ main launch area. The other editable values are grouped in a collapsible
 These controls do not change the simulation. They change how results are
 explored:
 
-- Filter/highlight nodes by user type, with additive selection.
+- Filter/highlight nodes by user type, with additive selection and types listed
+  in configuration order.
 - Filter/highlight edges by interaction type, with additive selection.
 - Adjust the force-layout link distance.
 - Adjust node-size and edge-thickness rendering scales.

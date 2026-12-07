@@ -3,22 +3,77 @@ import { useEffect, useRef, useState } from "react";
 // Okabe-Ito-inspired colors chosen to stay distinguishable for common forms
 // of color-vision deficiency. The legend labels remain visible so color is
 // not the only cue for a user or interaction type.
-export const NETWORK_USER_COLORS = {
-  normal: "#56b4e9", // sky blue
-  bad: "#e69f00", // orange
+const COLORBLIND_PALETTE = {
+  orange: "#e69f00",
+  skyBlue: "#56b4e9",
+  blue: "#0072b2",
+  purple: "#cc79a7",
+  green: "#009e73",
+  yellow: "#f0e442",
+  vermillion: "#d55e00",
+  violet: "#8f7ac8",
 };
 
-const USER_TYPE_CODES = Object.fromEntries(
-  Object.keys(NETWORK_USER_COLORS).map((type, index) => [type, index]),
-);
-const USER_TYPE_DOMAIN = Object.values(USER_TYPE_CODES);
+export const NETWORK_USER_COLORS = {
+  normal: COLORBLIND_PALETTE.skyBlue,
+  bad: COLORBLIND_PALETTE.orange,
+};
+
+// Normal and Bad actor already use the interaction palette's sky blue and
+// orange. Assign its remaining interaction colors first, then continue through
+// the extended color-blind-friendly palette without repeating a color until
+// every option has been used.
+const ADDITIONAL_USER_COLORS = [
+  COLORBLIND_PALETTE.green,
+  COLORBLIND_PALETTE.blue,
+  COLORBLIND_PALETTE.purple,
+  COLORBLIND_PALETTE.yellow,
+  COLORBLIND_PALETTE.vermillion,
+  COLORBLIND_PALETTE.violet,
+];
+const assignedUserColors = new Map(Object.entries(NETWORK_USER_COLORS));
+
+const userTypeCodes = new Map();
+
+function userTypeCode(type) {
+  if (!userTypeCodes.has(type)) userTypeCodes.set(type, userTypeCodes.size);
+  return userTypeCodes.get(type);
+}
+
+function orderedUserTypes(types, configuredOrder = []) {
+  const presentTypes = new Set(types);
+  const orderedTypes = configuredOrder.filter((type) => presentTypes.delete(type));
+  return [...orderedTypes, ...presentTypes];
+}
+
+export function networkUserColors(types, configuredOrder = []) {
+  const colors = {};
+  const usedColors = new Set();
+  for (const type of orderedUserTypes(types, configuredOrder)) {
+    let color = assignedUserColors.get(type);
+    if (!color || usedColors.has(color)) {
+      color = ADDITIONAL_USER_COLORS.find((candidate) => !usedColors.has(candidate))
+        || ADDITIONAL_USER_COLORS[usedColors.size % ADDITIONAL_USER_COLORS.length];
+      assignedUserColors.set(type, color);
+    }
+    colors[type] = color;
+    usedColors.add(color);
+  }
+  return colors;
+}
+
+function formatUserType(type) {
+  if (type === "normal") return "Normal user";
+  if (type === "bad") return "bad actor";
+  return type.replaceAll(/[_-]+/g, " ");
+}
 
 const ACTION_TYPE_COLORS = {
-  like: "#e69f0080", // orange, reduced alpha because likes are especially dense
-  post: "#56b4e9ff", // sky blue
-  repost: "#0072b2ff", // blue
-  reply: "#cc79a7ff", // purple
-  quote: "#009e73ff", // bluish green
+  like: `${COLORBLIND_PALETTE.orange}80`, // reduced alpha because likes are especially dense
+  post: `${COLORBLIND_PALETTE.skyBlue}ff`,
+  repost: `${COLORBLIND_PALETTE.blue}ff`,
+  reply: `${COLORBLIND_PALETTE.purple}ff`,
+  quote: `${COLORBLIND_PALETTE.green}ff`,
 };
 
 const ACTION_TYPE_CODES = Object.fromEntries(
@@ -52,7 +107,7 @@ const NEW_NODE_SEED_JITTER = 0.5;
 const MIN_CAMERA_DISTANCE = 0.5;
 const EDGE_CLICK_SEARCH_DIRECTIONS = 8;
 
-function NetworkGraph({ graph, selection, onSelectionChange }) {
+function NetworkGraph({ graph, selection, userTypeOrder, onSelectionChange }) {
   const containerRef = useRef(null);
   const heliosRef = useRef(null);
   const networkRef = useRef(null);
@@ -257,7 +312,7 @@ function NetworkGraph({ graph, selection, onSelectionChange }) {
       ),
     };
     helios._clearHighlightSource?.("dashboard:legend-hover");
-    configureVisibilityMappers(helios);
+    configureVisibilityMappers(helios, currentNodes, userTypeOrder);
     filteredNodeIndexesRef.current = updateFilteredNodeStates(
       helios,
       currentNodes,
@@ -438,7 +493,7 @@ function NetworkGraph({ graph, selection, onSelectionChange }) {
           range: Object.values(ACTION_TYPE_COLORS),
         };
         configureMeasureMappers(helios, graph.nodes, visibleEdges);
-        configureVisibilityMappers(helios);
+        configureVisibilityMappers(helios, graph.nodes, userTypeOrder);
         if (visibleEdges.length) {
           helios.behavior.mappers.setChannelConfig("edge", "color", {
             type: "categorical",
@@ -793,7 +848,7 @@ function NetworkGraph({ graph, selection, onSelectionChange }) {
       hiddenUserTypes,
       hiddenActionTypes,
     );
-    configureVisibilityMappers(helios);
+    configureVisibilityMappers(helios, currentGraph.nodes, userTypeOrder);
     filteredNodeIndexesRef.current = updateFilteredNodeStates(
       helios,
       currentGraph.nodes,
@@ -805,7 +860,11 @@ function NetworkGraph({ graph, selection, onSelectionChange }) {
     );
   }
 
-  const userTypes = [...new Set(graph.nodes.map((node) => node.userType))];
+  const userTypes = orderedUserTypes(
+    graph.nodes.map((node) => node.userType),
+    userTypeOrder,
+  );
+  const userTypeColors = networkUserColors(userTypes, userTypeOrder);
   const actionTypes = [...new Set(graph.edges.map((edge) => edge.actionType))];
 
   function toggleLegend() {
@@ -824,14 +883,14 @@ function NetworkGraph({ graph, selection, onSelectionChange }) {
             <FilterGroup
               title="User type"
               types={userTypes}
-              colors={NETWORK_USER_COLORS}
+              colors={userTypeColors}
               fallback="#56b4e9"
               hiddenTypes={hiddenNodeTypes}
               onEnter={(type) => highlightLegendCategory("nodes", type)}
               onLeave={clearLegendHover}
               onToggle={toggleNodeType}
               toggleable={userTypes.length > 1}
-              formatLabel={(type) => type === "bad" ? "bad actor" : type}
+              formatLabel={formatUserType}
             />
             <FilterGroup
               title="Interaction type"
@@ -1029,7 +1088,7 @@ function writeGraphAttributes(
     "userTypeCode",
     (current, index) => {
       const node = nodesByIndex.get(index);
-      return node ? USER_TYPE_CODES[node.userType] ?? -1 : current ?? -1;
+      return node ? userTypeCode(node.userType) : current ?? -1;
     },
   );
   network.nodeAttribute(
@@ -1143,12 +1202,17 @@ function writeFilterAttributes(
   });
 }
 
-function configureVisibilityMappers(helios) {
+function configureVisibilityMappers(helios, nodes, configuredOrder) {
+  const userTypes = orderedUserTypes(
+    nodes.map((node) => node.userType),
+    configuredOrder,
+  );
+  const colors = networkUserColors(userTypes, configuredOrder);
   helios?.behavior.mappers.setChannelConfig("node", "color", {
     type: "categorical",
     attributes: "userTypeCode",
-    domain: USER_TYPE_DOMAIN,
-    range: Object.values(NETWORK_USER_COLORS).map(toRgbaHex),
+    domain: userTypes.map(userTypeCode),
+    range: userTypes.map((type) => toRgbaHex(colors[type])),
     defaultValue: "#b7c4ceff",
   });
   helios?.behavior.mappers.setChannelConfig("edge", "opacity", {

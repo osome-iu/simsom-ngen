@@ -158,14 +158,21 @@ running on another address, set `SIMSOM_API_PROXY` when starting Vite.
 The network endpoint returns at most 50,000 nodes and 100,000 interactions to keep the browser renderer responsive. When the full network exceeds either limit, the endpoint uses `python-igraph` to select the lowest k-core level that fits both limits and reports the level used. PostgreSQL streams the endpoint pairs to a temporary file, so the API does not build a multi-million-edge JSON object before filtering. Returned interactions are then represented as weighted edges by source user, target user, and interaction type. Smaller networks are returned without filtering.
 Helios requires a modern browser with WebGPU or WebGL2 support.
 
-Choose **Advanced configuration** in the launch card to create a run-specific
-configuration without editing the JSONC file. The form exposes population and
-quality distribution settings, feed inventory, action distributions, worker
-throughput, policy and analytics polling, termination criteria, and final dump
-behavior. The API validates those overrides, merges them over the canonical
-default config, writes a temporary config for that run, and removes it when the
-simulator exits. Database connection and executable settings are intentionally
-not editable from the browser.
+The main launch card shows the Normal-user population. Choose **Advanced
+configuration** to add a Bad actor or custom type and create other
+run-specific overrides without editing the JSONC file. Choose a preset to fill
+in the add-user-type card, or enter a custom name and settings, then select
+**Add user type**. Custom types start with the Normal model settings. Bad actor
+and custom types begin with zero users. Any active type, including Normal, can
+be removed; the Normal preset appears when Normal is not configured. Each type
+has editable lurker ratio, quality weight and lambda slope, activity bounds, and cross-type
+following settings. Cross-type settings control links created by that type;
+other types can still follow it. The form also exposes feed inventory, action
+distributions, worker throughput, policy and analytics polling, termination
+criteria, and final dump behavior. The API validates those overrides, merges
+them over the canonical default config, writes a temporary config for that run,
+and removes it when the simulator exits. Database connection and executable
+settings are intentionally not editable from the browser.
 
 ## Exporting results
 
