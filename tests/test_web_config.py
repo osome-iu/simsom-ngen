@@ -79,7 +79,7 @@ class WebConfigTests(unittest.TestCase):
         bad = overrides["setup_db"]["user_types"]["bad"]
         bad["num_nodes"] = 25
         bad["activity_level_distribution"]["power_law_activity"].update(
-            minimum_activity_level=2, maximum_activity_level=30
+            power_law_exponent=-2.85
         )
         bad["edge_generation"]["cross_type_networking_function"] = {
             "power_law_by_followers_sparse": {"density": 0.002, "power_law_exponent": 1.5}
@@ -90,15 +90,18 @@ class WebConfigTests(unittest.TestCase):
         _validate_required_config(config)
         self.assertEqual(config["setup_db"]["user_types"]["bad"], bad)
 
-    def test_invalid_activity_bounds_and_cross_type_inputs_are_rejected(self) -> None:
+    def test_invalid_activity_exponent_is_rejected(self) -> None:
+        overrides = deepcopy(self.defaults)
+        activity = overrides["setup_db"]["user_types"]["normal"]["activity_level_distribution"]["power_law_activity"]
+        for value in (-1, None, float("nan")):
+            with self.subTest(value=value):
+                activity["power_law_exponent"] = value
+                with self.assertRaisesRegex(ValueError, "activity level exponent"):
+                    build_run_config(overrides)
+
+    def test_invalid_cross_type_inputs_are_rejected(self) -> None:
         overrides = deepcopy(self.defaults)
         normal = overrides["setup_db"]["user_types"]["normal"]
-        activity = normal["activity_level_distribution"]["power_law_activity"]
-        activity["minimum_activity_level"] = 20
-        with self.assertRaisesRegex(ValueError, "maximum activity level must be at least"):
-            build_run_config(overrides)
-
-        activity["minimum_activity_level"] = 0.1
         edges = normal["edge_generation"]["cross_type_networking_function"]
         edges["power_law_by_followers_sparse"]["power_law_exponent"] = 0
         with self.assertRaisesRegex(ValueError, "follower preference exponent"):

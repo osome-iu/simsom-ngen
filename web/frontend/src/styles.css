@@ -104,6 +104,7 @@ select:disabled, input:disabled { cursor: not-allowed; }
 .config-field { min-width: 0; display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; }
 .field-pair .config-field { margin-bottom: 0; }
 .config-field span { color: #96a3b0; font-size: 0.72rem; line-height: 1.3; }
+.config-field small { color: #82909d; font-size: 0.72rem; line-height: 1.5; }
 .config-field input, .config-field select, .distribution-row input { width: 100%; min-width: 0; height: 40px; padding: 0 11px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; outline: 0; background: rgba(255,255,255,0.04); transition: border-color 150ms ease, background 150ms ease; }
 .config-field select { color-scheme: dark; }
 .config-field input:focus, .config-field select:focus, .distribution-row input:focus { border-color: rgba(86,180,233,0.65); background: rgba(86,180,233,0.04); }

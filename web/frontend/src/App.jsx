@@ -690,6 +690,10 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
       return;
     }
     const activity = draft.activity_level_distribution.power_law_activity;
+    if (!Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent === -1) {
+      setUserTypeError("Activity level exponent must be a number other than -1.");
+      return;
+    }
     if (!Number.isFinite(activity.minimum_activity_level) || activity.minimum_activity_level <= 0
       || !Number.isFinite(activity.maximum_activity_level) || activity.maximum_activity_level < activity.minimum_activity_level) {
       setUserTypeError("Activity levels must be positive, and the maximum must be at least the minimum.");
@@ -767,7 +771,7 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
             <article className="user-type-card user-type-draft">
               <label className="config-field user-type-name">
                 <span>User type name</span>
-                <input type="text" value={newUserType} placeholder="e.g., lurker" disabled={disabled} onChange={(event) => { setNewUserType(event.target.value); setUserTypeError(""); }} />
+                <input type="text" value={newUserType} placeholder="e.g., bot" disabled={disabled} onChange={(event) => { setNewUserType(event.target.value); setUserTypeError(""); }} />
               </label>
               <UserTypeFields userType={draft} normalDefaults={defaultTypes.normal} onChange={updateDraft} disabled={disabled} />
             </article>
@@ -842,17 +846,14 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
 function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
   const activity = userType.activity_level_distribution.power_law_activity;
   const crossType = userType.edge_generation.cross_type_networking_function;
-  const crossTypeFunction = Object.keys(crossType)[0];
   const followerSettings = crossType.power_law_by_followers_sparse;
-  const lastFollowerSettings = useRef(null);
-  if (followerSettings) lastFollowerSettings.current = followerSettings;
 
-  function changeCrossTypeFunction(value) {
-    const settings = value === "no_edges" ? {} : clone(
-      lastFollowerSettings.current
-      || normalDefaults.edge_generation.cross_type_networking_function.power_law_by_followers_sparse,
-    );
-    onChange(["edge_generation", "cross_type_networking_function"], { [value]: settings });
+  function changeCrossTypeDensity(density) {
+    const settings = followerSettings
+      || normalDefaults.edge_generation.cross_type_networking_function.power_law_by_followers_sparse;
+    onChange(["edge_generation", "cross_type_networking_function"], {
+      power_law_by_followers_sparse: { ...settings, density },
+    });
   }
 
   return (
@@ -861,28 +862,20 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
       <ConfigField label="Lurker ratio" value={userType.lurker_ratio} min={0} max={0.99} step={0.01} onChange={(value) => onChange(["lurker_ratio"], value)} disabled={disabled} />
       <div className="user-type-setting-group">
         <h5>User quality distribution</h5>
-        <p className="user-type-setting-note">Set the proportion of users in the higher-quality group and how tightly quality scores cluster:</p>
         <div className="field-pair user-type-fields">
-          <ConfigField label="Quality weight" value={userType.user_quality_distribution.w} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
-          <ConfigField label="Quality lambda slope" value={userType.user_quality_distribution.lambda_slope} min={0.000001} step="any" onChange={(value) => onChange(["user_quality_distribution", "lambda_slope"], value)} disabled={disabled} />
+          <ConfigField label="Quality weight" description="Controls how likely users of this type are to receive a higher quality score." value={userType.user_quality_distribution.w} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
+          <ConfigField label="Quality lambda slope" description="Controls how strongly scores concentrate near the high and low ends." value={userType.user_quality_distribution.lambda_slope} min={0.000001} step="any" onChange={(value) => onChange(["user_quality_distribution", "lambda_slope"], value)} disabled={disabled} />
         </div>
       </div>
       <div className="user-type-setting-group">
         <h5>Activity level distribution</h5>
-        <p className="user-type-setting-note">Set the minimum and maximum activity levels for the power-law distribution of active users:</p>
-        <div className="field-pair user-type-fields">
-          <ConfigField label="Minimum activity level" value={activity.minimum_activity_level} min={0} step="any" onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "minimum_activity_level"], value)} disabled={disabled} />
-          <ConfigField label="Maximum activity level" value={activity.maximum_activity_level} min={0} step="any" onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "maximum_activity_level"], value)} disabled={disabled} />
-        </div>
+        <p className="user-type-setting-note">Set the exponent of the power-law distribution of active users:</p>
+        <ConfigField label="Activity level exponent" value={activity.power_law_exponent} step="any" onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "power_law_exponent"], value)} disabled={disabled} />
       </div>
       <div className="user-type-setting-group">
         <h5>Cross-type networking</h5>
-        <p className="user-type-setting-note">Choose how users of this type follow other types. Other types may still follow these users:</p>
-        <ConfigSelect label="Following method" value={crossTypeFunction} options={[["power_law_by_followers_sparse", "Prefer accounts with more followers"], ["no_edges", "Only follow same type of users"]]} onChange={changeCrossTypeFunction} disabled={disabled} />
-        {followerSettings && <div className="field-pair user-type-fields">
-          <ConfigField label="Cross-type link density" value={followerSettings.density} min={0} step="any" onChange={(value) => onChange(["edge_generation", "cross_type_networking_function", "power_law_by_followers_sparse", "density"], value)} disabled={disabled} />
-          <ConfigField label="Follower preference exponent" value={followerSettings.power_law_exponent} min={0} step="any" onChange={(value) => onChange(["edge_generation", "cross_type_networking_function", "power_law_by_followers_sparse", "power_law_exponent"], value)} disabled={disabled} />
-        </div>}
+        <p className="user-type-setting-note">Controls the fraction of users of other types that each user follows on average. 0 creates no cross-type follows. Other types can still follow these users:</p>
+        <ConfigField label="Cross-type link density" value={followerSettings?.density ?? 0} min={0} step="any" onChange={changeCrossTypeDensity} disabled={disabled} />
       </div>
     </div>
   );
@@ -897,7 +890,7 @@ function ConfigGroup({ title, subtitle, className = "", children }) {
   );
 }
 
-function ConfigField({ label, value, onChange, disabled, min, max, step, emptyValue = "" }) {
+function ConfigField({ label, description, value, onChange, disabled, min, max, step, emptyValue = "" }) {
   return (
     <label className="config-field">
       <span>{label}</span>
@@ -913,6 +906,7 @@ function ConfigField({ label, value, onChange, disabled, min, max, step, emptyVa
           if (event.target.value === "" && emptyValue !== "") onChange(emptyValue);
         }}
       />
+      {description && <small>{description}</small>}
     </label>
   );
 }

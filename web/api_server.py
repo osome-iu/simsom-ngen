@@ -365,6 +365,9 @@ def _validate_editable_config(config: dict[str, Any]) -> None:
         if not isinstance(activity, dict) or not isinstance(activity.get("power_law_activity"), dict):
             raise ValueError(f"{user_type} activity distribution must use power_law_activity")
         activity = activity["power_law_activity"]
+        exponent = _number(activity.get("power_law_exponent"), f"{user_type} activity level exponent")
+        if exponent == -1:
+            raise ValueError(f"{user_type} activity level exponent cannot be -1")
         minimum = _number(activity.get("minimum_activity_level"), f"{user_type} minimum activity level", minimum=0, minimum_inclusive=False)
         maximum = _number(activity.get("maximum_activity_level"), f"{user_type} maximum activity level", minimum=0, minimum_inclusive=False)
         if maximum < minimum:

@@ -69,8 +69,8 @@ set; they are not necessarily the final public terminology or grouping.
 | User types | Fill an add-user-type card using a Bad actor preset or custom values; add and remove types in advanced configuration | Types appear in the active list after being added; custom types start with the Normal model settings; any type can be removed and Normal can be restored |
 | Participation | Lurker ratio for each configured user type | Values from 0 through less than 1 |
 | User quality | Quality-distribution weight and lambda slope for each user type | Weight from 0–1; positive slope |
-| Activity | Minimum and maximum activity level for each user type | Positive values; maximum at least minimum |
-| Cross-type following | Link-generation method, density and follower preference exponent for each user type | No links or follower-weighted links; nonnegative density and positive exponent |
+| Activity | Power-law activity exponent for each user type | Finite number other than -1 |
+| Cross-type following | Cross-type link density for each user type | Nonnegative density; zero creates no cross-type links |
 | Feed construction | Feed size; inventory-size multiplier; out-of-network ratio | Positive multiplier; ratio from 0–1 |
 | Candidate lookback | Engagement lookback as a population multiplier | Positive number |
 | Action behavior | Mean and standard deviation for like, post, repost, reply, and quote | Two nonnegative numbers per action type |

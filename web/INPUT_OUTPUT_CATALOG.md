@@ -77,8 +77,8 @@ The web interface shows the Normal-user count in the main launch area. Advanced
 configuration initially shows only Normal. A user can add the canonical Bad
 actor settings or a custom type that copies the complete Normal settings. Bad
 actor and custom types start with `num_nodes` set to `0`. The form exposes each
-type's lurker ratio, quality weight and lambda slope, activity bounds and cross-type following
-settings. Any type can be removed from the
+type's lurker ratio, quality weight and lambda slope, activity exponent and cross-type link
+density. Any type can be removed from the
 individual run; Normal can be restored using its preset with its
 canonical population value.
 
