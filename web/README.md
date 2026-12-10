@@ -165,8 +165,10 @@ in the add-user-type card, or enter a custom name and settings, then select
 **Add user type**. Custom types start with the Normal model settings. Bad actor
 and custom types begin with zero users. Any active type, including Normal, can
 be removed; the Normal preset appears when Normal is not configured. Each type
-has editable lurker ratio, quality weight and lambda slope, activity exponent,
-and cross-type link density. Cross-type density controls links created by that type;
+has an editable lurker ratio, quality mix, activity exponent, average number of
+friends, and cross-type link density. The activity exponent must be greater than
+-3 and less than -1. The average number of friends defaults to 20. Quality lambda
+slope retains its configured default. Cross-type density ranges from 0 to 1 and controls links created by that type;
 other types can still follow it. The form also exposes feed inventory, action
 distributions, worker throughput, policy and analytics polling, termination
 criteria, and final dump behavior. The API validates those overrides, merges

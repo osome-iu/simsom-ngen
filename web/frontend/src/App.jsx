@@ -684,14 +684,19 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
       setUserTypeError("Lurker ratio must be between 0 and 0.999999.");
       return;
     }
-    const { w, lambda_slope: slope } = draft.user_quality_distribution;
-    if (!Number.isFinite(w) || w < 0 || w > 1 || !Number.isFinite(slope) || slope < 0.000001) {
-      setUserTypeError("Quality weight must be between 0 and 1, and lambda slope must be at least 0.000001.");
+    const { w } = draft.user_quality_distribution;
+    if (!Number.isFinite(w) || w < 0 || w > 1) {
+      setUserTypeError("Quality mix must be between 0 and 1.");
       return;
     }
     const activity = draft.activity_level_distribution.power_law_activity;
-    if (!Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent === -1) {
-      setUserTypeError("Activity level exponent must be a number other than -1.");
+    if (!Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent <= -3 || activity.power_law_exponent >= -1) {
+      setUserTypeError("Activity level exponent must be greater than -3 and less than -1.");
+      return;
+    }
+    const friends = draft.edge_generation.within_type_networking_function.random_walk.avg_n_friend;
+    if (!Number.isInteger(friends) || friends < 1) {
+      setUserTypeError("Average number of friends must be a positive integer.");
       return;
     }
     if (!Number.isFinite(activity.minimum_activity_level) || activity.minimum_activity_level <= 0
@@ -700,9 +705,12 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
       return;
     }
     const crossType = draft.edge_generation.cross_type_networking_function.power_law_by_followers_sparse;
-    if (crossType && (!Number.isFinite(crossType.density) || crossType.density < 0
-      || !Number.isFinite(crossType.power_law_exponent) || crossType.power_law_exponent <= 0)) {
-      setUserTypeError("Cross-type density must be nonnegative and follower exponent must be positive.");
+    if (crossType && (!Number.isFinite(crossType.density) || crossType.density < 0 || crossType.density > 1)) {
+      setUserTypeError("Cross-type link density must be between 0 and 1.");
+      return;
+    }
+    if (crossType && (!Number.isFinite(crossType.power_law_exponent) || crossType.power_law_exponent <= 0)) {
+      setUserTypeError("Follower preference exponent must be positive.");
       return;
     }
 
@@ -845,8 +853,23 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
 
 function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
   const activity = userType.activity_level_distribution.power_law_activity;
+  const randomWalk = userType.edge_generation.within_type_networking_function.random_walk;
   const crossType = userType.edge_generation.cross_type_networking_function;
   const followerSettings = crossType.power_law_by_followers_sparse;
+  const exponentInvalid = !Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent <= -3 || activity.power_law_exponent >= -1;
+  const qualityMix = userType.user_quality_distribution.w;
+  const qualityMixInvalid = !Number.isFinite(qualityMix) || qualityMix < 0 || qualityMix > 1;
+  const crossTypeDensity = followerSettings?.density ?? 0;
+  const crossTypeDensityInvalid = !Number.isFinite(crossTypeDensity) || crossTypeDensity < 0 || crossTypeDensity > 1;
+
+  function changeFriendCount(value) {
+    const defaultSeedSize = normalDefaults.edge_generation.within_type_networking_function.random_walk.seed_size;
+    onChange(["edge_generation", "within_type_networking_function", "random_walk"], {
+      ...randomWalk,
+      avg_n_friend: value,
+      seed_size: Number.isInteger(value) ? Math.max(defaultSeedSize, value) : defaultSeedSize,
+    });
+  }
 
   function changeCrossTypeDensity(density) {
     const settings = followerSettings
@@ -860,22 +883,28 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
     <div className="field-pair user-type-fields">
       <ConfigField label="Number of users" value={userType.num_nodes} min={0} max={1000000} step={100} emptyValue={0} onChange={(value) => onChange(["num_nodes"], value)} disabled={disabled} />
       <ConfigField label="Lurker ratio" value={userType.lurker_ratio} min={0} max={0.99} step={0.01} onChange={(value) => onChange(["lurker_ratio"], value)} disabled={disabled} />
-      <div className="user-type-setting-group">
-        <h5>User quality distribution</h5>
-        <div className="field-pair user-type-fields">
-          <ConfigField label="Quality weight" description="Controls how likely users of this type are to receive a higher quality score." value={userType.user_quality_distribution.w} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
-          <ConfigField label="Quality lambda slope" description="Controls how strongly scores concentrate near the high and low ends." value={userType.user_quality_distribution.lambda_slope} min={0.000001} step="any" onChange={(value) => onChange(["user_quality_distribution", "lambda_slope"], value)} disabled={disabled} />
+      <div className="user-type-setting-row">
+        <div className="user-type-setting-group">
+          <h5>User quality distribution</h5>
+          <ConfigField label="Quality mix" description="1 means most users post good-quality content; 0 means most users post bad-quality content. Values in between produce a mix." value={qualityMix} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
+          {qualityMixInvalid && <p className="user-type-error" role="alert">Quality mix must be between 0 and 1.</p>}
+        </div>
+        <div className="user-type-setting-group">
+          <h5>Activity level distribution</h5>
+          <ConfigField label="Activity level exponent" description="Exponent of the power-law distribution of active users." value={activity.power_law_exponent} min={-2.9} max={-1.1} step={0.1} onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "power_law_exponent"], value)} disabled={disabled} />
+          {exponentInvalid && <p className="user-type-error" role="alert">Enter a value greater than -3 and less than -1.</p>}
         </div>
       </div>
-      <div className="user-type-setting-group">
-        <h5>Activity level distribution</h5>
-        <p className="user-type-setting-note">Set the exponent of the power-law distribution of active users:</p>
-        <ConfigField label="Activity level exponent" value={activity.power_law_exponent} step="any" onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "power_law_exponent"], value)} disabled={disabled} />
-      </div>
-      <div className="user-type-setting-group">
-        <h5>Cross-type networking</h5>
-        <p className="user-type-setting-note">Controls the fraction of users of other types that each user follows on average. 0 creates no cross-type follows. Other types can still follow these users:</p>
-        <ConfigField label="Cross-type link density" value={followerSettings?.density ?? 0} min={0} step="any" onChange={changeCrossTypeDensity} disabled={disabled} />
+      <div className="user-type-setting-row">
+        <div className="user-type-setting-group">
+          <h5>Within-type networking</h5>
+          <ConfigField label="Average number of friends" description="Number of same-type users followed by each new user as the network is generated." value={randomWalk.avg_n_friend} min={1} step={1} onChange={changeFriendCount} disabled={disabled} />
+        </div>
+        <div className="user-type-setting-group">
+          <h5>Cross-type networking</h5>
+          <ConfigField label="Cross-type link density" description="Controls the fraction of users of other types that each user follows on average. 0 creates no cross-type follows. Other types can still follow these users." value={crossTypeDensity} min={0} max={1} step={0.05} onChange={changeCrossTypeDensity} disabled={disabled} />
+          {crossTypeDensityInvalid && <p className="user-type-error" role="alert">Cross-type link density must be between 0 and 1.</p>}
+        </div>
       </div>
     </div>
   );

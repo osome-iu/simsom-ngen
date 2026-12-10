@@ -234,6 +234,11 @@ def editable_config_defaults() -> dict[str, Any]:
     editable: dict[str, Any] = {}
     for path in sorted(EDITABLE_CONFIG_PATHS):
         _set_path(editable, path, deepcopy(_get_path(default, path)))
+    # The dashboard uses a larger within-type network than the CLI defaults.
+    for user in editable["setup_db"]["user_types"].values():
+        random_walk = user["edge_generation"]["within_type_networking_function"]["random_walk"]
+        random_walk["avg_n_friend"] = 20
+        random_walk["seed_size"] = max(random_walk["seed_size"], 20)
     return editable
 
 
@@ -359,21 +364,30 @@ def _validate_editable_config(config: dict[str, Any]) -> None:
         for field in ("w", "lambda_slope"):
             if field not in distribution:
                 raise ValueError(f"{user_type} quality distribution requires {field}")
-        _number(distribution["w"], f"{user_type} quality weight", minimum=0, maximum=1)
+        _number(distribution["w"], f"{user_type} quality mix", minimum=0, maximum=1)
         _number(distribution["lambda_slope"], f"{user_type} quality slope", minimum=0.000001)
         activity = user.get("activity_level_distribution")
         if not isinstance(activity, dict) or not isinstance(activity.get("power_law_activity"), dict):
             raise ValueError(f"{user_type} activity distribution must use power_law_activity")
         activity = activity["power_law_activity"]
         exponent = _number(activity.get("power_law_exponent"), f"{user_type} activity level exponent")
-        if exponent == -1:
-            raise ValueError(f"{user_type} activity level exponent cannot be -1")
+        if not -3 < exponent < -1:
+            raise ValueError(f"{user_type} activity level exponent must be greater than -3 and less than -1")
         minimum = _number(activity.get("minimum_activity_level"), f"{user_type} minimum activity level", minimum=0, minimum_inclusive=False)
         maximum = _number(activity.get("maximum_activity_level"), f"{user_type} maximum activity level", minimum=0, minimum_inclusive=False)
         if maximum < minimum:
             raise ValueError(f"{user_type} maximum activity level must be at least the minimum")
 
         edges = user.get("edge_generation")
+        within_type = edges.get("within_type_networking_function") if isinstance(edges, dict) else None
+        random_walk = within_type.get("random_walk") if isinstance(within_type, dict) else None
+        if random_walk is not None:
+            if not isinstance(random_walk, dict):
+                raise ValueError(f"{user_type} random walk settings must be an object")
+            friends = _integer(random_walk.get("avg_n_friend"), f"{user_type} average number of friends", minimum=1)
+            seed_size = _integer(random_walk.get("seed_size"), f"{user_type} network seed size", minimum=1)
+            if seed_size < friends:
+                raise ValueError(f"{user_type} network seed size must be at least the average number of friends")
         cross_type = edges.get("cross_type_networking_function") if isinstance(edges, dict) else None
         if not isinstance(cross_type, dict) or len(cross_type) != 1:
             raise ValueError(f"{user_type} cross-type networking must select one function")
@@ -381,7 +395,7 @@ def _validate_editable_config(config: dict[str, Any]) -> None:
         if function not in ("no_edges", "power_law_by_followers_sparse") or not isinstance(inputs, dict):
             raise ValueError(f"{user_type} cross-type networking function is not supported")
         if function == "power_law_by_followers_sparse":
-            _number(inputs.get("density"), f"{user_type} cross-type link density", minimum=0)
+            _number(inputs.get("density"), f"{user_type} cross-type link density", minimum=0, maximum=1)
             _number(inputs.get("power_law_exponent"), f"{user_type} follower preference exponent", minimum=0, minimum_inclusive=False)
         total_users += user["num_nodes"]
     if total_users <= 0:

@@ -29,6 +29,10 @@ class WebConfigTests(unittest.TestCase):
 
     def test_editable_defaults_use_current_simulator_fields(self) -> None:
         self.assertEqual(set(self.defaults["setup_db"]["user_types"]), {"normal", "bad"})
+        for user in self.defaults["setup_db"]["user_types"].values():
+            walk = user["edge_generation"]["within_type_networking_function"]["random_walk"]
+            self.assertEqual(walk["avg_n_friend"], 20)
+            self.assertGreaterEqual(walk["seed_size"], 20)
         self.assertIn(
             "edge_generation",
             self.defaults["setup_db"]["user_types"]["normal"],
@@ -93,19 +97,56 @@ class WebConfigTests(unittest.TestCase):
     def test_invalid_activity_exponent_is_rejected(self) -> None:
         overrides = deepcopy(self.defaults)
         activity = overrides["setup_db"]["user_types"]["normal"]["activity_level_distribution"]["power_law_activity"]
-        for value in (-1, None, float("nan")):
+        for value in (-4, -3, -1, 0, None, float("nan")):
             with self.subTest(value=value):
                 activity["power_law_exponent"] = value
                 with self.assertRaisesRegex(ValueError, "activity level exponent"):
+                    build_run_config(overrides)
+
+    def test_activity_exponent_accepts_values_inside_bounds(self) -> None:
+        overrides = deepcopy(self.defaults)
+        activity = overrides["setup_db"]["user_types"]["normal"]["activity_level_distribution"]["power_law_activity"]
+        for value in (-2.99, -2, -1.01):
+            with self.subTest(value=value):
+                activity["power_law_exponent"] = value
+                self.assertEqual(build_run_config(overrides)["setup_db"]["user_types"]["normal"]["activity_level_distribution"]["power_law_activity"]["power_law_exponent"], value)
+
+    def test_friend_count_is_validated_and_reaches_simulator(self) -> None:
+        overrides = deepcopy(self.defaults)
+        walk = overrides["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["random_walk"]
+        walk.update(avg_n_friend=25, seed_size=25)
+        self.assertEqual(build_run_config(overrides)["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["random_walk"], walk)
+        for friends, seed in ((0, 25), (1.5, 25), (26, 25)):
+            with self.subTest(friends=friends, seed=seed):
+                walk.update(avg_n_friend=friends, seed_size=seed)
+                with self.assertRaises(ValueError):
                     build_run_config(overrides)
 
     def test_invalid_cross_type_inputs_are_rejected(self) -> None:
         overrides = deepcopy(self.defaults)
         normal = overrides["setup_db"]["user_types"]["normal"]
         edges = normal["edge_generation"]["cross_type_networking_function"]
+        for density in (-0.1, 1.1):
+            with self.subTest(density=density):
+                edges["power_law_by_followers_sparse"]["density"] = density
+                with self.assertRaisesRegex(ValueError, "cross-type link density"):
+                    build_run_config(overrides)
+        for density in (0, 1):
+            with self.subTest(density=density):
+                edges["power_law_by_followers_sparse"]["density"] = density
+                build_run_config(overrides)
         edges["power_law_by_followers_sparse"]["power_law_exponent"] = 0
         with self.assertRaisesRegex(ValueError, "follower preference exponent"):
             build_run_config(overrides)
+
+    def test_invalid_quality_mix_uses_form_label(self) -> None:
+        overrides = deepcopy(self.defaults)
+        distribution = overrides["setup_db"]["user_types"]["normal"]["user_quality_distribution"]
+        for value in (-0.1, 1.1):
+            with self.subTest(value=value):
+                distribution["w"] = value
+                with self.assertRaisesRegex(ValueError, "quality mix"):
+                    build_run_config(overrides)
 
     def test_user_type_mapping_replaces_defaults_when_a_type_is_removed(self) -> None:
         overrides = deepcopy(self.defaults)

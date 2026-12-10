@@ -117,7 +117,8 @@ select:disabled, input:disabled { cursor: not-allowed; }
 .user-type-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 .user-type-card h4 { margin: 0; color: #cbd5dd; font-size: 0.86rem; }
 .user-type-fields { margin-bottom: 0; }
-.user-type-setting-group { grid-column: 1 / -1; min-width: 0; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.user-type-setting-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.user-type-setting-group { min-width: 0; }
 .user-type-setting-group h5 { margin: 0 0 6px; color: #cbd5dd; font-size: 0.8rem; }
 .user-type-setting-note { margin: 0 0 8px; color: #82909d; font-size: 0.72rem; line-height: 1.5; }
 .user-type-setting-group > .config-field + .field-pair { margin-top: 12px; }
@@ -382,4 +383,8 @@ select:disabled, input:disabled { cursor: not-allowed; }
   .network-footnote { flex-direction: column; gap: 6px; }
   .network-footnote span:last-child { max-width: none; text-align: left; }
   .alert { flex-direction: column; gap: 5px; }
+}
+
+@media (max-width: 400px) {
+  .user-type-setting-row { grid-template-columns: 1fr; }
 }
