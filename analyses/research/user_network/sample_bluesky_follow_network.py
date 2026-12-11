@@ -515,8 +515,22 @@ def parse_args() -> argparse.Namespace:
         "--max-seed-events", type=int, default=0, help="Testing cap for firehose events. 0 means no cap."
     )
 
-    parser.add_argument("--force-rediscover", action="store_true")
-    parser.add_argument("--discover-only", action="store_true")
+    parser.add_argument(
+        "--force-rediscover",
+        action="store_true",
+        help=(
+            "Rebuild seed users and BFS candidates instead of using discovery caches. "
+            "Previously fetched user data in --output-dir is retained."
+        ),
+    )
+    parser.add_argument(
+        "--discover-only",
+        action="store_true",
+        help=(
+            "Stop after BFS discovery and write candidate files and manifest; "
+            "skip per-candidate data collection and final exports."
+        ),
+    )
     parser.add_argument(
         "--fetch-only",
         action="store_true",
