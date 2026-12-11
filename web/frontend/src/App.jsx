@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NetworkGraph, {
   NETWORK_ACTION_COLORS,
-  NETWORK_USER_COLORS,
+  networkUserColors,
 } from "./NetworkGraph.jsx";
 import {
   analyticsCsv,
@@ -58,6 +58,30 @@ function clone(value) {
   return value ? JSON.parse(JSON.stringify(value)) : value;
 }
 
+function userTypeLabel(value) {
+  if (value === "bad") return "Bad actor";
+  if (value === "normal") return "Normal user";
+  return value
+    .replaceAll(/[_-]+/g, " ")
+    .replace(/^./, (character) => character.toUpperCase());
+}
+
+function userTypeKey(value) {
+  const key = value
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "_")
+    .replaceAll(/^_+|_+$/g, "");
+  return key === "bad_actor" ? "bad" : key;
+}
+
+function orderedUserTypeKeys(userTypes) {
+  const keys = Object.keys(userTypes || {});
+  return keys.includes("normal")
+    ? ["normal", ...keys.filter((key) => key !== "normal")]
+    : keys;
+}
+
 function withValueAtPath(source, path, value) {
   const next = clone(source);
   let current = next;
@@ -74,6 +98,7 @@ function App() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [advancedConfig, setAdvancedConfig] = useState(null);
   const [defaultAdvancedConfig, setDefaultAdvancedConfig] = useState(null);
+  const [defaultUserTypes, setDefaultUserTypes] = useState(null);
   const [networkGraph, setNetworkGraph] = useState({
     available: true,
     nodes: [],
@@ -126,8 +151,15 @@ function App() {
   useEffect(() => {
     api("/api/config/defaults")
       .then(({ config }) => {
-        setDefaultAdvancedConfig(config);
-        setAdvancedConfig(clone(config));
+        const normal = clone(config.setup_db.user_types.normal);
+        const bad = clone(config.setup_db.user_types.bad || normal);
+        bad.num_nodes = 0;
+
+        const initialConfig = clone(config);
+        initialConfig.setup_db.user_types = { normal };
+        setDefaultUserTypes({ normal: clone(normal), bad });
+        setDefaultAdvancedConfig(initialConfig);
+        setAdvancedConfig(clone(initialConfig));
       })
       .catch((requestError) => setError(requestError.message));
   }, []);
@@ -260,6 +292,11 @@ const convergenceReason = latest?.convergenceReason
     updateAdvancedConfig(["termination", "criteria_functions"], criteria);
   }
 
+  const activeConfiguration = run.config || advancedConfig || defaultAdvancedConfig;
+  const userTypeOrder = run.userTypeOrder?.length
+    ? run.userTypeOrder
+    : orderedUserTypeKeys(activeConfiguration?.setup_db?.user_types);
+
   return (
     <main className="app-shell">
       <div className="ambient ambient-one" />
@@ -337,6 +374,7 @@ const convergenceReason = latest?.convergenceReason
         <AdvancedConfig
           config={advancedConfig}
           defaults={defaultAdvancedConfig}
+          defaultTypes={defaultUserTypes}
           disabled={isRunning}
           onClose={() => setAdvancedOpen(false)}
           onChange={updateAdvancedConfig}
@@ -360,14 +398,14 @@ const convergenceReason = latest?.convergenceReason
               run={run}
               results={results}
               network={networkGraph}
-              configuration={run.config || advancedConfig || defaultAdvancedConfig}
+              configuration={activeConfiguration}
             />
           </div>
         </div>
 
         <div className="dashboard-grid">
             <Panel className="network-panel" title="User interaction network">
-              <NetworkVisualization graph={networkGraph} loading={networkLoading} setup={run.setup} runStatus={run.status} avgActionsPerUser={avgActionsPerUser} hasAnalyticsSnapshot={hasCurrentRunSnapshot} firstSnapshotPercent={firstAnalyticsIntervalProgress(run, results)} />
+              <NetworkVisualization graph={networkGraph} userTypeOrder={userTypeOrder} loading={networkLoading} setup={run.setup} runStatus={run.status} avgActionsPerUser={avgActionsPerUser} hasAnalyticsSnapshot={hasCurrentRunSnapshot} firstSnapshotPercent={firstAnalyticsIntervalProgress(run, results)} />
             </Panel>
 
             <div className="dashboard-side-column">
@@ -534,7 +572,6 @@ function BasicRunConfig({ config, disabled, onChange, onCriterionChange }) {
   }
 
   const normal = config.setup_db.user_types.normal;
-  const bad = config.setup_db.user_types.bad;
   const criteria = config.termination.criteria_functions;
   const maxActions = criteria.max_avg_actions_per_user;
   const qualityEma = criteria.exponential_moving_average_action_quality;
@@ -546,10 +583,14 @@ function BasicRunConfig({ config, disabled, onChange, onCriterionChange }) {
           <strong>Population size</strong>
           <span>Users created at the start of the run</span>
         </header>
-        <div className="field-pair">
-          <ConfigField label="Normal" value={normal.num_nodes} min={0} max={1000000} step={100} emptyValue={0} onChange={(value) => onChange(["setup_db", "user_types", "normal", "num_nodes"], value)} disabled={disabled} />
-          <ConfigField label="Bad Actors" value={bad.num_nodes} min={0} max={1000000} step={10} emptyValue={0} onChange={(value) => onChange(["setup_db", "user_types", "bad", "num_nodes"], value)} disabled={disabled} />
-        </div>
+        {normal ? (
+          <div className="field-pair">
+            <ConfigField label="Number of normal users" value={normal.num_nodes} min={0} max={1000000} step={100} emptyValue={0} onChange={(value) => onChange(["setup_db", "user_types", "normal", "num_nodes"], value)} disabled={disabled} />
+          </div>
+        ) : (
+          <p className="population-config-empty">No Normal users configured. Add user type(s) and users in Advanced configuration.</p>
+        )}
+        {normal && <p className="population-config-hint">Add other user types in Advanced configuration.</p>}
       </section>
 
       <section className="basic-config-group">
@@ -592,13 +633,16 @@ function BasicRunConfig({ config, disabled, onChange, onCriterionChange }) {
   );
 }
 
-function AdvancedConfig({ config, defaults, disabled, onClose, onChange, onReset }) {
-  if (!config || !defaults) {
+function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onChange, onReset }) {
+  const [newUserType, setNewUserType] = useState("");
+  const [draftUserType, setDraftUserType] = useState(null);
+  const [userTypeError, setUserTypeError] = useState("");
+
+  if (!config || !defaults || !defaultTypes) {
     return <section className="advanced-section advanced-loading">Loading simulator defaults…</section>;
   }
 
-  const normal = config.setup_db.user_types.normal;
-  const bad = config.setup_db.user_types.bad;
+  const userTypes = config.setup_db.user_types;
   const recsys = config.recsys;
   const worker = config.worker;
   const actions = config.user_behavior.p_actions;
@@ -608,6 +652,81 @@ function AdvancedConfig({ config, defaults, disabled, onClose, onChange, onReset
 
   const criteria = termination.criteria_functions;
   const qualityEma = criteria.exponential_moving_average_action_quality;
+  const draft = draftUserType || { ...clone(userTypes.normal || defaultTypes.normal), num_nodes: 0 };
+
+  function selectUserTypePreset(key) {
+    setNewUserType(userTypeLabel(key));
+    setDraftUserType(clone(defaultTypes[key]));
+    setUserTypeError("");
+  }
+
+  function updateDraft(path, value) {
+    setDraftUserType(withValueAtPath(draft, path, value));
+    setUserTypeError("");
+  }
+
+  function addUserType(event) {
+    event.preventDefault();
+    const key = userTypeKey(newUserType);
+    if (!key) {
+      setUserTypeError("Enter a user type name.");
+      return;
+    }
+    if (userTypes[key]) {
+      setUserTypeError(`${userTypeLabel(key)} already exists.`);
+      return;
+    }
+    if (!Number.isInteger(draft.num_nodes) || draft.num_nodes < 0 || draft.num_nodes > 1000000) {
+      setUserTypeError("Number of users must be an integer between 0 and 1,000,000.");
+      return;
+    }
+    if (!Number.isFinite(draft.lurker_ratio) || draft.lurker_ratio < 0 || draft.lurker_ratio > 0.999999) {
+      setUserTypeError("Lurker ratio must be between 0 and 0.999999.");
+      return;
+    }
+    const { w } = draft.user_quality_distribution;
+    if (!Number.isFinite(w) || w < 0 || w > 1) {
+      setUserTypeError("Quality mix must be between 0 and 1.");
+      return;
+    }
+    const activity = draft.activity_level_distribution.power_law_activity;
+    if (!Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent <= -3 || activity.power_law_exponent >= -1) {
+      setUserTypeError("Activity level exponent must be greater than -3 and less than -1.");
+      return;
+    }
+    const friends = draft.edge_generation.within_type_networking_function.random_walk.avg_n_friend;
+    if (!Number.isInteger(friends) || friends < 1) {
+      setUserTypeError("Average number of friends must be a positive integer.");
+      return;
+    }
+    if (!Number.isFinite(activity.minimum_activity_level) || activity.minimum_activity_level <= 0
+      || !Number.isFinite(activity.maximum_activity_level) || activity.maximum_activity_level < activity.minimum_activity_level) {
+      setUserTypeError("Activity levels must be positive, and the maximum must be at least the minimum.");
+      return;
+    }
+    const crossType = draft.edge_generation.cross_type_networking_function.power_law_by_followers_sparse;
+    if (crossType && (!Number.isFinite(crossType.density) || crossType.density < 0 || crossType.density > 1)) {
+      setUserTypeError("Cross-type link density must be between 0 and 1.");
+      return;
+    }
+    if (crossType && (!Number.isFinite(crossType.power_law_exponent) || crossType.power_law_exponent <= 0)) {
+      setUserTypeError("Follower preference exponent must be positive.");
+      return;
+    }
+
+    onChange(["setup_db", "user_types"], { ...userTypes, [key]: clone(draft) });
+    setNewUserType("");
+    setDraftUserType(null);
+    setUserTypeError("");
+  }
+
+  function removeUserType(key) {
+    const nextUserTypes = Object.fromEntries(
+      Object.entries(userTypes).filter(([userType]) => userType !== key),
+    );
+    onChange(["setup_db", "user_types"], nextUserTypes);
+    setUserTypeError("");
+  }
 
   return (
     <section className="advanced-section">
@@ -626,26 +745,47 @@ function AdvancedConfig({ config, defaults, disabled, onClose, onChange, onReset
           <h2>Advanced configuration</h2>
           <p>Adjust the model without editing the JSONC file. Unexposed infrastructure settings keep their defaults.</p>
         </div>
-        <button className="button button-quiet reset-button" onClick={onReset} disabled={disabled}>Reset defaults</button>
+        <button className="button button-quiet reset-button" onClick={() => { onReset(); setNewUserType(""); setDraftUserType(null); setUserTypeError(""); }} disabled={disabled}>Reset defaults</button>
       </header>
 
       <div className="config-grid">
-        <ConfigGroup title="Population behavior" subtitle="Lurking and quality distributions">
-          <div className="field-pair">
-            <ConfigField label="Normal lurker ratio" value={normal.lurker_ratio} min={0} max={0.99} step={0.01} onChange={(value) => onChange(["setup_db", "user_types", "normal", "lurker_ratio"], value)} disabled={disabled} />
-            <ConfigField label="Bad actor lurker ratio" value={bad.lurker_ratio} min={0} max={0.99} step={0.01} onChange={(value) => onChange(["setup_db", "user_types", "bad", "lurker_ratio"], value)} disabled={disabled} />
+        <ConfigGroup className="population-types-config" title="User types" subtitle="Population, activity, quality, and follower-network settings">
+          <div className="user-type-list">
+            {orderedUserTypeKeys(userTypes).map((key) => {
+              const userType = userTypes[key];
+              return (
+              <article className="user-type-card" key={key}>
+                <header>
+                  <div>
+                    <h4>{key === "normal" ? "Normal user" : userTypeLabel(key)}</h4>
+                  </div>
+                  <button type="button" className="user-type-remove" aria-label={`Remove ${userTypeLabel(key)} user type`} onClick={() => removeUserType(key)} disabled={disabled}>
+                    Remove
+                  </button>
+                </header>
+                <UserTypeFields userType={userType} normalDefaults={defaultTypes.normal} onChange={(path, value) => onChange(["setup_db", "user_types", key, ...path], value)} disabled={disabled} />
+              </article>
+              );
+            })}
           </div>
-          <div className="field-pair">
-            <ConfigField label="Normal quality weight" value={normal.user_quality_distribution.w} min={0} max={1} step={0.05} onChange={(value) => onChange(["setup_db", "user_types", "normal", "user_quality_distribution", "w"], value)} disabled={disabled} />
-            <ConfigField label="Bad actor quality weight" value={bad.user_quality_distribution.w} min={0} max={1} step={0.05} onChange={(value) => onChange(["setup_db", "user_types", "bad", "user_quality_distribution", "w"], value)} disabled={disabled} />
-          </div>
-          <details className="sub-settings">
-            <summary>Distribution shape</summary>
-            <div className="field-pair">
-              <ConfigField label="Normal lambda slope" value={normal.user_quality_distribution.lambda_slope} min={0.001} step={0.001} onChange={(value) => onChange(["setup_db", "user_types", "normal", "user_quality_distribution", "lambda_slope"], value)} disabled={disabled} />
-              <ConfigField label="Bad actor lambda slope" value={bad.user_quality_distribution.lambda_slope} min={0.001} step={0.001} onChange={(value) => onChange(["setup_db", "user_types", "bad", "user_quality_distribution", "lambda_slope"], value)} disabled={disabled} />
+          <form className="add-user-type" onSubmit={addUserType} noValidate>
+            <h4>Add additional user types</h4>
+            <div className="user-type-presets">
+              <span>Presets:</span>
+              {(!userTypes.normal ? ["normal", "bad"] : ["bad"]).map((key) => (
+                <button type="button" className="button button-quiet" key={key} disabled={disabled} onClick={() => selectUserTypePreset(key)}>{userTypeLabel(key)}</button>
+              ))}
             </div>
-          </details>
+            <article className="user-type-card user-type-draft">
+              <label className="config-field user-type-name">
+                <span>User type name</span>
+                <input type="text" value={newUserType} placeholder="e.g., bot" disabled={disabled} onChange={(event) => { setNewUserType(event.target.value); setUserTypeError(""); }} />
+              </label>
+              <UserTypeFields userType={draft} normalDefaults={defaultTypes.normal} onChange={updateDraft} disabled={disabled} />
+            </article>
+            {userTypeError && <p className="user-type-error" role="alert">{userTypeError}</p>}
+            <button type="submit" className="button button-quiet add-user-type-button" disabled={disabled}>Add user type</button>
+          </form>
         </ConfigGroup>
 
         <ConfigGroup title="Feeds & workers" subtitle="Candidate pools and write throughput">
@@ -711,6 +851,65 @@ function AdvancedConfig({ config, defaults, disabled, onClose, onChange, onReset
   );
 }
 
+function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
+  const activity = userType.activity_level_distribution.power_law_activity;
+  const randomWalk = userType.edge_generation.within_type_networking_function.random_walk;
+  const crossType = userType.edge_generation.cross_type_networking_function;
+  const followerSettings = crossType.power_law_by_followers_sparse;
+  const exponentInvalid = !Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent <= -3 || activity.power_law_exponent >= -1;
+  const qualityMix = userType.user_quality_distribution.w;
+  const qualityMixInvalid = !Number.isFinite(qualityMix) || qualityMix < 0 || qualityMix > 1;
+  const crossTypeDensity = followerSettings?.density ?? 0;
+  const crossTypeDensityInvalid = !Number.isFinite(crossTypeDensity) || crossTypeDensity < 0 || crossTypeDensity > 1;
+
+  function changeFriendCount(value) {
+    const defaultSeedSize = normalDefaults.edge_generation.within_type_networking_function.random_walk.seed_size;
+    onChange(["edge_generation", "within_type_networking_function", "random_walk"], {
+      ...randomWalk,
+      avg_n_friend: value,
+      seed_size: Number.isInteger(value) ? Math.max(defaultSeedSize, value) : defaultSeedSize,
+    });
+  }
+
+  function changeCrossTypeDensity(density) {
+    const settings = followerSettings
+      || normalDefaults.edge_generation.cross_type_networking_function.power_law_by_followers_sparse;
+    onChange(["edge_generation", "cross_type_networking_function"], {
+      power_law_by_followers_sparse: { ...settings, density },
+    });
+  }
+
+  return (
+    <div className="field-pair user-type-fields">
+      <ConfigField label="Number of users" value={userType.num_nodes} min={0} max={1000000} step={100} emptyValue={0} onChange={(value) => onChange(["num_nodes"], value)} disabled={disabled} />
+      <ConfigField label="Lurker ratio" value={userType.lurker_ratio} min={0} max={0.99} step={0.01} onChange={(value) => onChange(["lurker_ratio"], value)} disabled={disabled} />
+      <div className="user-type-setting-row">
+        <div className="user-type-setting-group">
+          <h5>User quality distribution</h5>
+          <ConfigField label="Quality mix" description="1 means most users post good-quality content; 0 means most users post bad-quality content. Values in between produce a mix." value={qualityMix} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
+          {qualityMixInvalid && <p className="user-type-error" role="alert">Quality mix must be between 0 and 1.</p>}
+        </div>
+        <div className="user-type-setting-group">
+          <h5>Activity level distribution</h5>
+          <ConfigField label="Activity level exponent" description="Exponent of the power-law distribution of active users." value={activity.power_law_exponent} min={-2.9} max={-1.1} step={0.1} onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "power_law_exponent"], value)} disabled={disabled} />
+          {exponentInvalid && <p className="user-type-error" role="alert">Enter a value greater than -3 and less than -1.</p>}
+        </div>
+      </div>
+      <div className="user-type-setting-row">
+        <div className="user-type-setting-group">
+          <h5>Within-type networking</h5>
+          <ConfigField label="Average number of friends" description="Number of same-type users followed by each new user as the network is generated." value={randomWalk.avg_n_friend} min={1} step={1} onChange={changeFriendCount} disabled={disabled} />
+        </div>
+        <div className="user-type-setting-group">
+          <h5>Cross-type networking</h5>
+          <ConfigField label="Cross-type link density" description="Controls the fraction of users of other types that each user follows on average. 0 creates no cross-type follows. Other types can still follow these users." value={crossTypeDensity} min={0} max={1} step={0.05} onChange={changeCrossTypeDensity} disabled={disabled} />
+          {crossTypeDensityInvalid && <p className="user-type-error" role="alert">Cross-type link density must be between 0 and 1.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ConfigGroup({ title, subtitle, className = "", children }) {
   return (
     <article className={`config-group ${className}`}>
@@ -720,7 +919,7 @@ function ConfigGroup({ title, subtitle, className = "", children }) {
   );
 }
 
-function ConfigField({ label, value, onChange, disabled, min, max, step, emptyValue = "" }) {
+function ConfigField({ label, description, value, onChange, disabled, min, max, step, emptyValue = "" }) {
   return (
     <label className="config-field">
       <span>{label}</span>
@@ -736,6 +935,7 @@ function ConfigField({ label, value, onChange, disabled, min, max, step, emptyVa
           if (event.target.value === "" && emptyValue !== "") onChange(emptyValue);
         }}
       />
+      {description && <small>{description}</small>}
     </label>
   );
 }
@@ -779,7 +979,7 @@ function Panel({ kicker, title, className = "", children }) {
   );
 }
 
-function NetworkVisualization({ graph, loading, setup, runStatus, avgActionsPerUser, hasAnalyticsSnapshot, firstSnapshotPercent }) {
+function NetworkVisualization({ graph, userTypeOrder, loading, setup, runStatus, avgActionsPerUser, hasAnalyticsSnapshot, firstSnapshotPercent }) {
   const meta = graph.meta || {};
   const [selection, setSelection] = useState(null);
   const isLiveRun = runStatus === "running" || runStatus === "stopping";
@@ -830,10 +1030,11 @@ function NetworkVisualization({ graph, loading, setup, runStatus, avgActionsPerU
         <NetworkGraph
           graph={graph}
           selection={selection}
+          userTypeOrder={userTypeOrder}
           onSelectionChange={setSelection}
         />
       </div>
-      <NetworkDetailModal graph={graph} selection={selection} onClose={() => setSelection(null)} />
+      <NetworkDetailModal graph={graph} selection={selection} userTypeOrder={userTypeOrder} onClose={() => setSelection(null)} />
       <div className="network-footnote">
         <span>Drag to rotate · shift-drag to pan · scroll to zoom · select a node or edge for details</span>
         <span>
@@ -919,7 +1120,7 @@ function NetworkProgress({ setup, runStatus, hasAnalyticsSnapshot, firstSnapshot
   );
 }
 
-function NetworkDetailModal({ graph, selection, onClose }) {
+function NetworkDetailModal({ graph, selection, userTypeOrder, onClose }) {
   useEffect(() => {
     if (!selection) return undefined;
     const closeOnEscape = (event) => {
@@ -937,6 +1138,10 @@ function NetworkDetailModal({ graph, selection, onClose }) {
 
   if (selection.kind === "node") {
     const node = selection.item;
+    const userColors = networkUserColors(
+      graph.nodes.map((item) => item.userType),
+      userTypeOrder,
+    );
     const outgoing = graph.edges.filter((edge) => edge.source === node.id);
     const incoming = graph.edges.filter((edge) => edge.target === node.id);
     const outgoingCount = outgoing.reduce(
@@ -957,10 +1162,10 @@ function NetworkDetailModal({ graph, selection, onClose }) {
         onBackdrop={closeOnBackdrop}
       >
         <InspectorHeader
-          color={NETWORK_USER_COLORS[node.userType] || "#56b4e9"}
+          color={userColors[node.userType] || "#b7c4ce"}
           kicker="Selected user"
           title={node.label || `User ${node.id}`}
-          badge={node.userType === "bad" ? "bad actor" : node.userType}
+          badge={userTypeLabel(node.userType)}
         />
         <dl className="network-detail-list">
           <Detail label="Activity level" value={number(node.activityLevel, 3)} />

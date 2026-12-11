@@ -73,6 +73,17 @@ overlap the worker range.
 | `setup_db.network_file` | Non-empty path; used only for a `file` source | `./data/default_graph.gml` |
 | `setup_db.user_types` | Non-empty object keyed by arbitrary user-type labels | `normal`, `bad` |
 
+The web interface shows the Normal-user count in the main launch area. Advanced
+configuration initially shows only Normal. A user can add the canonical Bad
+actor settings or a custom type that copies the complete Normal settings. Bad
+actor and custom types start with `num_nodes` set to `0`. The form exposes each
+type's lurker ratio, quality mix, activity exponent, average number of friends,
+and cross-type link density. The dashboard defaults to 20 friends and adjusts
+the random-walk seed size as needed. Lambda slope retains its configured value.
+Any type can be removed from the
+individual run; Normal can be restored using its preset with its
+canonical population value.
+
 Every `setup_db.user_types.<type>` may contain:
 
 | Configuration path under each type | Allowed value | Current choices/defaults |
