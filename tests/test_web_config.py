@@ -159,13 +159,13 @@ class WebConfigTests(unittest.TestCase):
     def test_user_type_order_pins_normal_then_preserves_insertion_order(self) -> None:
         config = deepcopy(self.defaults)
         normal = config["setup_db"]["user_types"].pop("normal")
-        config["setup_db"]["user_types"]["lurker"] = deepcopy(normal)
+        config["setup_db"]["user_types"]["bot"] = deepcopy(normal)
         config["setup_db"]["user_types"]["researcher"] = deepcopy(normal)
         config["setup_db"]["user_types"]["normal"] = normal
 
         self.assertEqual(
             _user_type_order(config),
-            ["normal", "bad", "lurker", "researcher"],
+            ["normal", "bad", "bot", "researcher"],
         )
 
     def test_run_config_can_omit_normal_users(self) -> None:
