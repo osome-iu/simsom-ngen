@@ -49,8 +49,10 @@ component uses the same named input object in its selector field, for example
 
 ## Validation
 
-Every declared model input is required, including inputs for which a Python
-function might have a default. Missing or unknown inputs fail validation.
+Edge generation uses the selected function's defaults for omitted inputs.
+The within-type homophily generator defaults `k_out` and `network_randomness`
+to 20 and 0.1. Missing required inputs
+and unknown inputs fail validation.
 Numeric inputs must be finite; valid zero values remain meaningful according
 to the field's domain. Runtime context (the action, user, metrics, setup state
 or progress callback) is supplied by the simulator, not by configuration.
@@ -81,7 +83,8 @@ configs using them must migrate to their named-function input objects.
 
 | Configuration location / function | Required inputs | Explanation and evidence |
 |---|---|---|
-| `edge_generation.within_type_networking_function.random_walk` | `seed_size`, `avg_n_friend`, `probability_follow` | [Random-walk algorithm](controller.md#random_walk). Defaults 3, 3 and 0.5 are model choices; no empirical calibration is recorded for these values. |
+| `edge_generation.within_type_networking_function.network_with_clustering_hubs_homophily` | None. Optional `k_out` and `network_randomness` default to 20 and 0.1. | [Clustering and homophily network model](controller.md#network_with_clustering_hubs_homophily), selected for both shipped user types. Populated types must have more than `k_out` users. |
+| `edge_generation.within_type_networking_function.random_walk` | `seed_size`, `avg_n_friend`, `probability_follow` | [Random-walk algorithm](controller.md#random_walk). The historical settings of 3, 3 and 0.5 are uncalibrated. |
 | `edge_generation.within_type_networking_function.density_uniform_sparse` | `density` | [Uniform network algorithm](controller.md#density_uniform_sparse). The historical 0.0003 preset is uncalibrated. |
 | `edge_generation.cross_type_networking_function.power_law_by_followers_sparse` | `density`, `power_law_exponent` | [Cross-type algorithm](controller.md#power_law_by_followers_sparse). The historical 0.0003 and 1.0 presets are uncalibrated. |
 | Either network phase: `no_edges` | None | [No-edge algorithm](controller.md#no_edges); deterministic, no calibration needed. |

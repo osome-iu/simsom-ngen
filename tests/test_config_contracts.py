@@ -21,6 +21,9 @@ from config_helper import (  # noqa: E402
     _validate_user_types_config,
 )
 from db.core import MAX_INTEGER_USER_ID  # noqa: E402
+from subcomponents.setup_db import DefaultSetupDbPlanner  # noqa: E402
+
+HOMOPHILY_NETWORK_FUNCTION = "network_with_clustering_hubs_homophily"
 
 
 class ConfigContractTests(unittest.TestCase):
@@ -29,6 +32,39 @@ class ConfigContractTests(unittest.TestCase):
     def test_default_config_is_valid(self):
         """The shipped config should satisfy the schema without pinning defaults."""
         _validate_required_config(CONFIG.config)
+
+    def test_homophily_defaults_and_population_capacity(self):
+        config = copy.deepcopy(CONFIG.config)
+        setup = config["setup_db"]
+        user_types = setup["user_types"]
+        selector = "within_type_networking_function"
+        for user_type in ("normal", "bad"):
+            self.assertEqual(
+                user_types[user_type]["edge_generation"][selector],
+                {HOMOPHILY_NETWORK_FUNCTION: {"k_out": 20, "network_randomness": 0.1}},
+            )
+
+        normal = user_types["normal"]
+        normal["num_nodes"] = 20
+        selected = normal["edge_generation"][selector]
+        selected[HOMOPHILY_NETWORK_FUNCTION] = {}
+        _validate_required_config(config)
+        planner = DefaultSetupDbPlanner(setup, config["user_behavior"])
+        with self.assertRaisesRegex(ValueError, "k_out .* must be less than num_nodes"):
+            planner.build_dataset()
+
+        normal["num_nodes"] = 21
+        self.assertEqual(len(planner.build_dataset().follower_network), 420)
+        for name, value, bounds in (
+            ("k_out", 9, "between 10 and 200"),
+            ("k_out", 201, "between 10 and 200"),
+            ("network_randomness", -0.1, "between 0 and 1"),
+            ("network_randomness", 1.1, "between 0 and 1"),
+        ):
+            with self.subTest(name=name, value=value):
+                selected[HOMOPHILY_NETWORK_FUNCTION] = {name: value}
+                with self.assertRaisesRegex(ValueError, bounds):
+                    planner.build_dataset()
 
     def test_vector_profile_generator_is_required(self):
         """User creation must name a vector-profile generator explicitly."""

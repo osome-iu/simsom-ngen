@@ -252,14 +252,13 @@ Every stored link is directed: `(user_id, friend_id)` means `user_id` follows
 
 ### Synthetic Execution Order And State
 
-Synthetic setup requires a within-type and cross-type function for every user
-type. Generation uses this exact order:
+Synthetic setup requires a within-type and cross-type function for every
+populated user type. Generation uses this exact order:
 
-1. Run every user type's `within_type_networking_function` in configured
+1. Run each populated type's `within_type_networking_function` in configured
    user-type order.
-2. Run every user type's `cross_type_networking_function` in the same order.
-3. Within one function, process source users in ascending simulator user-ID
-   order.
+2. Run each populated type's `cross_type_networking_function` in the same order.
+3. Within one function, emit edges in source user order.
 4. Record each yielded edge in shared generation state before requesting the
    next edge from the function.
 
@@ -313,7 +312,7 @@ about 300 million expected edges, and one type with one billion users has about
 
 ### `random_walk`
 
-The within-type function requires `seed_size`, `avg_n_friend`, and
+This within-type function requires `seed_size`, `avg_n_friend`, and
 `probability_follow` in configuration. The shipped values are 3, 3, and 0.5;
 these are model choices with no empirical calibration recorded.
 `avg_n_friend` is the fixed number of links created by each post-seed user; it

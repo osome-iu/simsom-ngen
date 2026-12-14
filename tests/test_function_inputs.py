@@ -99,7 +99,9 @@ class FunctionInputTests(unittest.TestCase):
 
     def test_network_inputs_are_required(self):
         config = copy.deepcopy(CONFIG.config)
-        del config["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["random_walk"]["probability_follow"]
+        config["setup_db"]["user_types"]["normal"]["edge_generation"][
+            "within_type_networking_function"
+        ] = {"random_walk": {"seed_size": 3, "avg_n_friend": 3}}
         with self.assertRaisesRegex(ValueError, "missing required inputs: probability_follow"):
             _validate_required_config(config)
 

@@ -98,18 +98,18 @@
         // value of 1.0 means the distribution is all high quality with a peak around 100,
         // value of 0.8 means the distribution has a small peak around 0 but is high skewed towards high quality
         //
-        // The within-type random-walk selector uses the following network-degree setting:
-        // start with a fully connected group of 3 users. Each later
-        // user creates exactly avg_n_friend=3 links: one to a uniformly selected
-        // earlier user, then two more links that try to follow that user's
-        // outgoing links with probability_follow=0.5; unavailable links are
-        // filled with uniformly selected earlier users.
+        // The clustering and homophily generator starts from a directed
+        // scale-free seed, then adds edges toward friends of friends. k_out=20
+        // is the target network-wide mean outgoing degree. With
+        // network_randomness=0.1, sources with outgoing links choose a
+        // uniform random target on ten percent of attempts.
+        // With network_randomness=0, only triangle closure can add edges.
         "user_types": {
             "normal": {
-                "num_nodes": 10000,
+                "num_nodes": 1000000,
                 "lurker_ratio": 0.169, // Calibrated from Bluesky Firehose data.
                 "edge_generation": {
-                    "within_type_networking_function": {"random_walk": {"seed_size": 3, "avg_n_friend": 3, "probability_follow": 0.5}},
+                    "within_type_networking_function": {"network_with_clustering_hubs_homophily": {"k_out": 20, "network_randomness": 0.1}},
                     "cross_type_networking_function": {"power_law_by_followers_sparse": {"density": 0.0003, "power_law_exponent": 1.0}}
                 },
                 "activity_level_distribution": {
@@ -135,7 +135,7 @@
                 "num_nodes": 0,
                 "lurker_ratio": 0, // Not Calibrated
                 "edge_generation": {
-                    "within_type_networking_function": {"random_walk": {"seed_size": 3, "avg_n_friend": 3, "probability_follow": 0.5}},
+                    "within_type_networking_function": {"network_with_clustering_hubs_homophily": {"k_out": 20, "network_randomness": 0.1}},
                     "cross_type_networking_function": {"no_edges": {}}
                 },
                 "activity_level_distribution": {

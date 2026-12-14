@@ -272,6 +272,55 @@ class ControllerSetupTests(unittest.TestCase):
             any("1\t[]\t0.0\tnormal" in part for part in database.psql_streams[0])
         )
 
+    def test_synthetic_setup_commits_users_before_reading_profiles(self):
+        users = (
+            UserRecord(user_id=1, user_type="normal", vector_profile=[0.25]),
+            UserRecord(user_id=3, user_type="normal", vector_profile=[-0.5]),
+        )
+
+        for fail_generation in (False, True):
+            with self.subTest(fail_generation=fail_generation):
+                database = RecordingControllerDatabase()
+                database.USER_COPY_CHUNK_SIZE = 1
+
+                def read(sql):
+                    self.assertIn("'normal'", sql)
+                    self.assertEqual(len(database.psql_streams), 1)
+                    user_sql = database.psql_streams[0]
+                    self.assertEqual(user_sql[-1], "COMMIT;")
+                    self.assertIn("3\t[-0.5]", "\n".join(user_sql))
+                    if "user_id > 0" in sql:
+                        return [[1, [0.25]]]
+                    self.assertIn("user_id > 1", sql)
+                    return [[3, [-0.5]]]
+
+                def generate_batches(read_profiles):
+                    user_ids, profiles = read_profiles("normal", len(users))
+                    self.assertEqual(
+                        dict(zip(user_ids.tolist(), profiles.tolist())),
+                        {1: [0.25], 3: [-0.5]},
+                    )
+                    if fail_generation:
+                        raise RuntimeError("edge generation failed")
+                    yield (FollowerNetworkRecord(user_id=3, friend_id=1),)
+
+                stream = SetupDbStream(
+                    user_count=len(users),
+                    users=iter(users),
+                    follower_network=(),
+                    generate_follower_batches=generate_batches,
+                )
+                with patch.object(database, "fetch_json", side_effect=read) as read_profiles:
+                    if fail_generation:
+                        with self.assertRaisesRegex(RuntimeError, "edge generation failed"):
+                            database.populate_initial_state(stream)
+                        self.assertEqual(len(database.psql_streams), 1)
+                    else:
+                        counts = database.populate_initial_state(stream)
+                        self.assertEqual(counts, InitialStateCounts(users=2, follower_edges=1))
+                        self.assertIn("3\t1", database.psql_streams[1])
+                    self.assertEqual(read_profiles.call_count, 2)
+
     def test_populate_initial_state_copies_maximum_integer_friend_ids(self):
         """Friend rows should use COPY with the maximum valid user ID."""
         database = RecordingControllerDatabase()

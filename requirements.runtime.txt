@@ -8,4 +8,5 @@
 # This makes the Docker image smaller and avoids installing unrelated packages.
 json-with-comments==1.2.10
 mpi4py==4.1.1
+networkx==3.3
 numpy==2.3.4

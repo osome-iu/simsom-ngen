@@ -11,9 +11,11 @@ Owned by the setup/controller team. It plans the initial dataset for a run.
 """
 
 import csv
+from functools import partial
 import json
 import math
 import os
+import random
 import re
 import tempfile
 import time
@@ -26,7 +28,7 @@ from typing import Any, Callable, Iterable, Iterator, Protocol, Sequence
 from domain.content_semantics import QUALITY_PROPERTY_KEY
 
 from db.core import FollowerNetworkRecord, MAX_INTEGER_USER_ID, UserRecord
-from db.controller import SetupDbDataset, SetupDbStream
+from db.controller import ProfileReader, SetupDbDataset, SetupDbStream
 from setup_progress import SetupProgressReporter
 
 
@@ -192,9 +194,16 @@ class CompactUserPopulation:
 
 
 class _NetworkGenerationState:
-    """Retain only compact cross-phase state required by configured wrappers."""
+    """Share edge counters and profile access between network generators."""
 
-    def __init__(self, user_count: int, *, track_follower_counts: bool) -> None:
+    def __init__(
+        self,
+        user_count: int,
+        *,
+        track_follower_counts: bool,
+        profile_reader: ProfileReader | None = None,
+    ) -> None:
+        self._profile_reader = profile_reader
         self.total_edges = 0
         self._follower_storage = (
             _CompactArray(user_count, np.uint64, zero=True)
@@ -206,6 +215,12 @@ class _NetworkGenerationState:
             if self._follower_storage is None
             else self._follower_storage.array
         )
+
+    def read_profiles(self, user_type: str, user_count: int) -> tuple[np.ndarray, np.ndarray]:
+        """Read the generated user IDs and a writable profile array for one type."""
+        if self._profile_reader is None:
+            raise ValueError("reading profiles requires user records with profile data")
+        return self._profile_reader(user_type, user_count)
 
     def record_edge(self, edge: FollowerNetworkRecord) -> None:
         """Update total edges and optional incoming-degree state."""
@@ -491,9 +506,14 @@ class DefaultSetupDbPlanner:
         """
         stream = self.build_stream()
         try:
+            users = list(stream.users)
             return SetupDbDataset(
-                users=list(stream.users),
-                follower_network=list(stream.follower_network),
+                users=users,
+                follower_network=(
+                    self._build_synthetic_follower_network(users)
+                    if stream.generate_follower_batches is not None
+                    else list(stream.follower_network)
+                ),
             )
         finally:
             stream.close()
@@ -505,15 +525,18 @@ class DefaultSetupDbPlanner:
         """
         source_name = _config_value(self.setup_db_config, "network_source")
         source_spec = self._network_source_spec(source_name)
+        synthetic = source_spec.name == "synthetic"
         population = self._build_compact_user_population(
-            build_type_index=source_spec.name == "synthetic"
+            build_type_index=synthetic
         )
         return SetupDbStream(
             user_count=population.user_count,
             users=self._iter_users(population),
-            follower_network=self._iter_planned_follower_network(
-                population,
-                source_spec,
+            follower_network=() if synthetic else self._iter_file_follower_network(population),
+            generate_follower_batches=(
+                partial(self._iter_synthetic_follower_batches, population.user_ids_by_type())
+                if synthetic
+                else None
             ),
             close_callback=population.close,
         )
@@ -549,8 +572,9 @@ class DefaultSetupDbPlanner:
                 f"setup_db.user_types.{user_type}.lurker_ratio",
             )
             total_active += type_counts[-1] - round(type_counts[-1] * lurker_ratio)
-            self._activity_distribution_spec(type_config)
-            self._quality_distribution_parameters(type_config)
+            if type_counts[-1]:
+                self._activity_distribution_spec(type_config)
+                self._quality_distribution_parameters(type_config)
         total_users = sum(type_counts)
         if total_users < 1:
             raise ValueError("setup_db.user_types must configure at least one node")
@@ -771,17 +795,11 @@ class DefaultSetupDbPlanner:
             )
         )
 
-    def _iter_planned_follower_network(
+    def _iter_file_follower_network(
         self,
         population: CompactUserPopulation,
-        source_spec: NetworkSourceSpec,
     ) -> Iterator[FollowerNetworkRecord]:
-        """Generate network rows lazily after the user stream is consumed."""
-        if source_spec.name == "synthetic":
-            yield from self._iter_synthetic_follower_network_from_ids(
-                population.user_ids_by_type()
-            )
-            return
+        """Read file-backed edges after the user stream is consumed."""
         network_file = self._network_file_path()
         if self.setup_progress is not None:
             self.setup_progress.begin(
@@ -851,11 +869,18 @@ class DefaultSetupDbPlanner:
         See docs/algorithms/controller.md#user-generation-math.
         """
         _require_list("users", users, UserRecord)
-        return list(
-            self._iter_synthetic_follower_network_from_ids(
-                self._users_by_type(users)
+        users_by_type = self._users_by_type(users)
+
+        def read_profiles(user_type: str, _user_count: int) -> tuple[np.ndarray, np.ndarray]:
+            source_users = [user for user in users if user.user_type == user_type]
+            return (
+                np.asarray([user.user_id for user in source_users], dtype=np.int64),
+                np.asarray([user.vector_profile for user in source_users], dtype=np.float64),
             )
-        )
+
+        return list(self._iter_synthetic_follower_network_from_ids(
+            users_by_type, profile_reader=read_profiles
+        ))
 
     def _build_synthetic_follower_network_from_ids(
         self,
@@ -867,12 +892,19 @@ class DefaultSetupDbPlanner:
     def _iter_synthetic_follower_network_from_ids(
         self,
         users_by_type: dict[str, Sequence[int]],
+        *,
+        profile_reader: ProfileReader | None = None,
     ) -> Iterator[FollowerNetworkRecord]:
-        """Yield synthetic edges while retaining only wrapper-required state."""
-        user_count = sum(len(user_ids) for user_ids in users_by_type.values())
-        if user_count < 2:
-            return
+        for batch in self._iter_synthetic_follower_batches(users_by_type, profile_reader):
+            yield from batch
 
+    def _iter_synthetic_follower_batches(
+        self,
+        users_by_type: dict[str, Sequence[int]],
+        profile_reader: ProfileReader | None,
+    ) -> Iterator[Iterable[FollowerNetworkRecord]]:
+        """Yield one edge generator per type in each phase, sharing follower counts."""
+        user_count = sum(len(user_ids) for user_ids in users_by_type.values())
         user_types = self._user_types()
         track_follower_counts = self._network_requires_follower_counts(
             user_types,
@@ -881,20 +913,24 @@ class DefaultSetupDbPlanner:
         with _NetworkGenerationState(
             user_count,
             track_follower_counts=track_follower_counts,
+            profile_reader=profile_reader,
         ) as state:
             for phase in (
                 WITHIN_TYPE_NETWORKING_PHASE,
                 CROSS_TYPE_NETWORKING_PHASE,
             ):
                 for user_type, type_config in _config_items(user_types):
+                    user_type = str(user_type)
+                    if not len(users_by_type.get(user_type, ())):
+                        continue
                     function_name = self._edge_generation_function_name(
                         type_config,
                         phase,
                     )
-                    yield from self._run_edge_generation_function(
+                    yield self._run_edge_generation_function(
                         phase=phase,
                         function_name=function_name,
-                        source_user_type=str(user_type),
+                        source_user_type=user_type,
                         users_by_type=users_by_type,
                         state=state,
                     )
@@ -952,6 +988,7 @@ class DefaultSetupDbPlanner:
         generation_function = bind_function(
             function_name, entries[function_name], generation_function, phase + "_function",
             runtime_count=0, runtime_keywords=("source_user_type", "users_by_type", "state", "progress"),
+            allow_defaults=True,
         )
         source_user_count = len(users_by_type.get(source_user_type, []))
         total_network_users = sum(len(user_ids) for user_ids in users_by_type.values())
@@ -1274,6 +1311,101 @@ class DefaultSetupDbPlanner:
             state=state,
             progress=progress,
         )
+
+    @edge_generation_function(
+        "network_with_clustering_hubs_homophily",
+        phases=(WITHIN_TYPE_NETWORKING_PHASE,),
+    )
+    def _generate_network_with_clustering_hubs_homophily(
+        self,
+        *,
+        source_user_type: str,
+        users_by_type: dict[str, Sequence[int]],
+        state: _NetworkGenerationState,
+        k_out: int = 20,
+        network_randomness: float = 0.1,
+        progress: Callable[[int], None] | None = None,
+    ) -> Iterator[FollowerNetworkRecord]:
+        """Generate one type's directed network using its actual user profiles."""
+        net_size = len(users_by_type.get(source_user_type, ()))
+        if not net_size:
+            return
+        if isinstance(k_out, bool) or not isinstance(k_out, int) or not 10 <= k_out <= 200:
+            raise ValueError(f"{source_user_type}: k_out must be an integer between 10 and 200")
+        if k_out >= net_size:
+            raise ValueError(
+                f"{source_user_type}: k_out ({k_out}) must be less than num_nodes ({net_size})"
+            )
+        if (
+            isinstance(network_randomness, bool)
+            or not isinstance(network_randomness, (int, float))
+            or not 0 <= network_randomness <= 1
+        ):
+            raise ValueError(f"{source_user_type}: network_randomness must be a number between 0 and 1")
+
+        import networkx as nx
+
+        source_users, unit_profiles = state.read_profiles(source_user_type, net_size)
+        # Scale before taking the norm to avoid overflow or underflow.
+        for start in range(0, net_size, USER_PROFILE_CHUNK_SIZE):
+            chunk = unit_profiles[start:start + USER_PROFILE_CHUNK_SIZE]
+            scales = np.max(np.abs(chunk), axis=1, keepdims=True)
+            np.divide(chunk, scales, out=chunk, where=scales != 0)
+            lengths = np.linalg.norm(chunk, axis=1, keepdims=True)
+            np.divide(chunk, lengths, out=chunk, where=lengths != 0)
+
+        # Start from a sparse directed scale-free network with NetworkX's default
+        # alpha, beta, gamma, and degree biases.
+        graph = nx.DiGraph(nx.scale_free_graph(net_size))
+        graph.remove_edges_from(nx.selfloop_edges(graph))
+        all_nodes = list(graph)
+
+        # k_out can be as low as 10 or as high as 100. Larger values, up to the
+        # allowed maximum of 200, can make generation too slow for large networks.
+        target_edges = net_size * k_out
+        n_edges = graph.number_of_edges()
+        if n_edges > target_edges:
+            raise RuntimeError(
+                f"Scale-free seed has {n_edges} edges, above the target of {target_edges}"
+            )
+        p_triangle = 1 - network_randomness
+
+        # Add one edge at a time until the graph reaches the desired density.
+        while n_edges < target_edges:
+            source = random.choice(all_nodes)
+
+            if random.random() < p_triangle and graph.out_degree(source) > 0:
+                # Pick a friend uniformly, then pick one of their outgoing links
+                # by profile similarity to close a triangle.
+                friend = random.choice(list(graph.successors(source)))
+                fof = list(graph.successors(friend))
+                if not fof:
+                    continue
+                cosine = np.einsum("ij,j->i", unit_profiles[fof], unit_profiles[source])
+                weights = 1 + np.clip(cosine, -1, 1)
+                if np.any(weights):
+                    target = random.choices(fof, weights=weights)[0]
+                else:
+                    # All candidates are antipodal and tied at zero weight.
+                    target = random.choice(fof)
+            elif network_randomness > 0:
+                # Use a random target, also for sources with no friends.
+                target = random.choice(all_nodes)
+            else:
+                continue
+
+            if target == source or graph.has_edge(source, target):
+                continue
+            graph.add_edge(source, target)
+            n_edges += 1
+
+        for source_index, source_id in enumerate(source_users, start=1):
+            for target_index in graph.successors(source_index - 1):
+                yield FollowerNetworkRecord(
+                    user_id=int(source_id),
+                    friend_id=int(source_users[int(target_index)]),
+                )
+            self._update_loop_progress(source_index, net_size, progress)
 
     @edge_generation_function(
         "power_law_by_followers_sparse",
