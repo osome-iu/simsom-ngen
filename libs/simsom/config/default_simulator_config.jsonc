@@ -110,7 +110,7 @@
                 "lurker_ratio": 0.169, // Calibrated from Bluesky Firehose data.
                 "edge_generation": {
                     "within_type_networking_function": {"network_with_clustering_hubs_homophily": {"k_out": 20, "network_randomness": 0.1}},
-                    "cross_type_networking_function": {"power_law_by_followers_sparse": {"density": 0.0003, "power_law_exponent": 1.0}}
+                    "cross_type_networking_function": {"power_law_by_followers_sparse": {"density": 0.0003, "power_law_exponent": 2.0}}
                 },
                 "activity_level_distribution": {
                     "power_law_activity": {"power_law_exponent": -1.58000482, "minimum_activity_level": 0.1, "maximum_activity_level": 10.0}
