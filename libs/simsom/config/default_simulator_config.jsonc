@@ -106,7 +106,7 @@
         // With network_randomness=0, only triangle closure can add edges.
         "user_types": {
             "normal": {
-                "num_nodes": 1000000,
+                "num_nodes": 10000,
                 "lurker_ratio": 0.169, // Calibrated from Bluesky Firehose data.
                 "edge_generation": {
                     "within_type_networking_function": {"network_with_clustering_hubs_homophily": {"k_out": 20, "network_randomness": 0.1}},
