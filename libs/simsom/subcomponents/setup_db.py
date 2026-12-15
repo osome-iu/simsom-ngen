@@ -1339,7 +1339,7 @@ class DefaultSetupDbPlanner:
         if (
             isinstance(network_randomness, bool)
             or not isinstance(network_randomness, (int, float))
-            or not 0 <= network_randomness <= 1
+            or not 0.01 <= network_randomness <= 1
         ):
             raise ValueError(f"{source_user_type}: network_randomness must be a number between 0 and 1")
 
