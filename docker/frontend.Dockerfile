@@ -16,7 +16,9 @@ RUN npm run build
 
 FROM nginx:1.27-alpine
 
+RUN sed -i 's@^error_log[[:space:]].*;@error_log /dev/stderr warn;@' /etc/nginx/nginx.conf
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=755 docker/40-simsom-ready.sh /docker-entrypoint.d/40-simsom-ready.sh
 COPY --from=frontend-builder /app/dist /usr/share/nginx/html
 
 EXPOSE 80
