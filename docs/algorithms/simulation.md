@@ -391,18 +391,12 @@ Controller                 Workers              Policy              Analytics
   - the reverse link is not automatic.
 - File-backed setup does not execute synthetic edge generation.
 - Synthetic setup requires one within-type networking function and one
-  cross-type networking function for each user type.
-- The default within-type function is `random_walk`, configured with
-  `seed_size = 3`, `avg_n_friend = 3`, and `probability_follow = 0.5`.
-  With these inputs it starts with
-  a fully connected directed three-user seed. Each later user selects one
-  earlier user uniformly, draws the number of one-hop neighbor-closure links
-  from `Binomial(2, 0.5)`, and fills unavailable or remaining slots uniformly
-  from distinct earlier users. It creates exactly three outgoing links for
-  every post-seed user and `3 * N_t - 3` total links for a type with
-  `N_t >= 3` users.
-- The random-walk name refers to this one-hop closure through the first target's
-  outgoing neighbors; it is not a variable-length multi-hop traversal.
+  cross-type networking function for each populated user type.
+- The default within-type function is
+  `network_with_clustering_hubs_homophily`, with `k_out=20` and
+  `network_randomness=0.1`. It grows a scale-free seed to `N_t * k_out`
+  links using profile-weighted triangle closure and uniform-target proposals.
+  A populated type must have more than `k_out` users.
 - Synthetic generation skips self-links and duplicate directed links.
 - File import rejects self-links, unknown user IDs, and duplicate directed
   links.

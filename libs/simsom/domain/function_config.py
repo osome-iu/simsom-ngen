@@ -34,17 +34,23 @@ def function_entries(value: Any, field_name: str) -> dict[str, dict[str, Any]]:
 def bind_function(
     name: str, inputs: dict[str, Any], function: Callable, field_name: str,
     *, runtime_count: int = 1, runtime_keywords: tuple[str, ...] = (),
+    allow_defaults: bool = False,
 ) -> Callable:
     """Require every model input; see docs/algorithms/configuration.md#validation.
 
     Runtime context is supplied by the caller. Model parameters, including
-    Python parameters with defaults, must be explicit in configuration.
+    Python parameters with defaults, must be explicit unless the caller
+    enables function defaults.
     """
     parameters = list(inspect.signature(function).parameters.values())
     annotations = inspect.get_annotations(function, eval_str=True)
     runtime_names = {p.name for p in parameters[:runtime_count]} | set(runtime_keywords)
     expected = {p.name: p for p in parameters if p.name not in runtime_names}
-    missing = expected.keys() - inputs.keys()
+    required = {
+        name for name, parameter in expected.items()
+        if not allow_defaults or parameter.default is inspect.Parameter.empty
+    }
+    missing = required - inputs.keys()
     unexpected = inputs.keys() - expected.keys()
     if missing:
         raise ValueError(f"{field_name}.{name} missing required inputs: {', '.join(sorted(missing))}")
@@ -72,6 +78,7 @@ def bind_function(
 def resolve_functions(
     value: Any, registry: dict[str, Callable], field_name: str,
     *, runtime_count: int = 1, runtime_keywords: tuple[str, ...] = (),
+    allow_defaults: bool = False,
 ) -> tuple[tuple[str, Callable], ...]:
     """Bind a configured group; see docs/algorithms/configuration.md#function-inputs."""
     result = []
@@ -81,6 +88,7 @@ def resolve_functions(
         result.append((name, bind_function(
             name, inputs, registry[name], field_name,
             runtime_count=runtime_count, runtime_keywords=runtime_keywords,
+            allow_defaults=allow_defaults,
         )))
     return tuple(result)
 

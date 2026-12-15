@@ -87,6 +87,7 @@ dependencies:
       - nbconvert==7.16.6
       - nbformat==5.10.4
       - nest-asyncio==1.6.0
+      - networkx==3.3
       - notebook-shim==0.2.4
       - numpy==2.3.4
       - packaging==25.0

@@ -37,6 +37,7 @@ NETWORK_INPUTS = {
     'no_edges': {},
     'density_uniform_sparse': {'density': 1.0},
     'random_walk': {'seed_size': 2, 'avg_n_friend': 2, 'probability_follow': 0.8},
+    'network_with_clustering_hubs_homophily': {'k_out': 20, 'network_randomness': 0.1},
     'power_law_by_followers_sparse': {'density': 1.0, 'power_law_exponent': 2.0},
 }
 ACTIVITY_INPUTS = {'power_law_activity': {

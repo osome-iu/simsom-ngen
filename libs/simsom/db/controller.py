@@ -15,9 +15,12 @@ that allocate simulator timestamps server-side.
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import chain
 import json
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Protocol
+
+import numpy as np
 
 from db.core import (
     ACTION_TABLE,
@@ -42,6 +45,8 @@ from db.core import (
     sql_json,
     sql_text,
 )
+
+ProfileReader = Callable[[str, int], tuple[np.ndarray, np.ndarray]]
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,9 @@ class SetupDbStream:
         repr=False,
         compare=False,
     )
+    generate_follower_batches: Callable[
+        [ProfileReader], Iterator[Iterable[FollowerNetworkRecord]]
+    ] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.user_count, int) or isinstance(self.user_count, bool):
@@ -83,7 +91,7 @@ class SetupDbStream:
 
 @dataclass(frozen=True)
 class InitialStateCounts:
-    """Rows successfully sent through the initial-state transaction."""
+    """Rows successfully loaded during setup."""
 
     users: int
     follower_edges: int
@@ -141,7 +149,7 @@ class PostgresControllerDatabase(PostgresLifecycleMixin, PostgresClientBase):
         started_at: datetime | None = None,
         progress: Callable[[str, int, int | None], None] | None = None,
     ) -> InitialStateCounts:
-        """Write materialized or one-pass setup rows in one transaction.
+        """Write setup rows, committing synthetic users before generating edges.
 
         See docs/algorithms/database.md#initial-load-steps.
         """
@@ -152,14 +160,32 @@ class PostgresControllerDatabase(PostgresLifecycleMixin, PostgresClientBase):
             )
         counts = [0, 0]
         try:
-            self.run_psql_stream(
-                self._iter_initial_state_sql(
-                    dataset,
-                    started_at=started_at,
-                    progress=progress,
-                    counts=counts,
+            if isinstance(dataset, SetupDbStream) and dataset.generate_follower_batches is not None:
+                user_sql = self._iter_setup_user_sql(
+                    dataset.users, progress=progress, counts=counts, total=None,
                 )
-            )
+                self.run_psql_stream(chain(("BEGIN;",), user_sql, ("COMMIT;",)))
+                if progress is not None:
+                    progress("user_complete", counts[0], None)
+                for batch in dataset.generate_follower_batches(self._read_setup_profiles):
+                    for chunk in _iter_chunks(batch, self.FOLLOWER_COPY_CHUNK_SIZE, FollowerNetworkRecord):
+                        self.run_psql_stream(sql for sql, _ in self._iter_follower_copy_sql(chunk))
+                        counts[1] += len(chunk)
+                        if progress is not None:
+                            progress("follower_network", sum(counts), None)
+                if progress is not None:
+                    progress("indexes", sum(counts), None)
+                finish_sql = self._iter_setup_finish_sql(started_at)
+                self.run_psql_stream(chain(("BEGIN;",), finish_sql, ("COMMIT;",)))
+            else:
+                self.run_psql_stream(
+                    self._iter_initial_state_sql(
+                        dataset,
+                        started_at=started_at,
+                        progress=progress,
+                        counts=counts,
+                    )
+                )
         finally:
             if isinstance(dataset, SetupDbStream):
                 dataset.close()
@@ -245,6 +271,51 @@ class PostgresControllerDatabase(PostgresLifecycleMixin, PostgresClientBase):
             )
         yield (r"\.", 0)
 
+    def _read_setup_profiles(
+        self,
+        user_type: str,
+        user_count: int,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Read the current type's committed IDs and vectors in bounded batches."""
+        table = self._qualified_table(USER_TABLE)
+        user_ids = np.empty(user_count, dtype=np.int32)
+        profiles = np.empty((0, 0), dtype=np.float64)
+        last_user_id = 0
+        offset = 0
+        while offset < user_count:
+            rows = self.fetch_json(f"""
+                SELECT json_agg(json_build_array(user_id, vector_profile) ORDER BY user_id)
+                FROM (
+                    SELECT user_id, vector_profile FROM {table}
+                    WHERE user_type = {sql_text(user_type)} AND user_id > {last_user_id}
+                    ORDER BY user_id LIMIT {self.USER_COPY_CHUNK_SIZE}
+                ) AS profile_rows;
+            """)
+            if not rows or offset + len(rows) > user_count:
+                raise RuntimeError(f"expected {user_count} profile rows for user type {user_type!r}")
+            if offset == 0:
+                profiles = np.empty((user_count, len(rows[0][1])), dtype=np.float64)
+            for index, (user_id, profile) in enumerate(rows, start=offset):
+                user_ids[index] = user_id
+                profiles[index] = profile
+            last_user_id = rows[-1][0]
+            offset += len(rows)
+        return user_ids, profiles
+
+    def _iter_setup_user_sql(
+        self,
+        users: Iterable[UserRecord],
+        *,
+        progress: Callable[[str, int, int | None], None] | None,
+        counts: list[int],
+        total: int | None,
+    ) -> Iterator[str]:
+        for sql, row_count in self._iter_user_copy_sql(users):
+            yield sql
+            counts[0] += row_count
+            if progress is not None and row_count:
+                progress("user", counts[0], total)
+
     def _iter_initial_state_sql(
         self,
         dataset: SetupDbDataset | SetupDbStream,
@@ -259,29 +330,25 @@ class PostgresControllerDatabase(PostgresLifecycleMixin, PostgresClientBase):
             if isinstance(dataset, SetupDbDataset)
             else None
         )
-        current = 0
         yield "BEGIN;"
-        for sql, row_count in self._iter_user_copy_sql(dataset.users):
-            yield sql
-            current += row_count
-            counts[0] += row_count
-            if progress is not None and row_count:
-                progress("user", current, total)
+        yield from self._iter_setup_user_sql(dataset.users, progress=progress, counts=counts, total=total)
         if progress is not None and isinstance(dataset, SetupDbStream):
-            progress("user_complete", current, total)
+            progress("user_complete", counts[0], total)
         for sql, row_count in self._iter_follower_copy_sql(dataset.follower_network):
             yield sql
-            current += row_count
             counts[1] += row_count
             if progress is not None and row_count:
-                progress("follower_network", current, total)
+                progress("follower_network", sum(counts), total)
         if progress is not None:
-            progress("indexes", current, total)
+            progress("indexes", sum(counts), total)
+        yield from self._iter_setup_finish_sql(started_at)
+        yield "COMMIT;"
+
+    def _iter_setup_finish_sql(self, started_at: datetime | None) -> Iterator[str]:
         yield build_index_sql(self.settings.schema)
         yield self._build_initial_state_analyze_sql()
         yield self._build_lifecycle_reset_sql(started_at=started_at)
         yield self._build_clock_configure_sql()
-        yield "COMMIT;"
 
     def _build_initial_state_analyze_sql(self) -> str:
         """Build planner statistics before runtime processes query fresh tables."""

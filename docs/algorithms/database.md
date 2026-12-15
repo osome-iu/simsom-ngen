@@ -113,8 +113,12 @@ instructions.
 
 - Sample starting users in bounded NumPy chunks and stream them through
   PostgreSQL `COPY` without retaining all user row objects.
-- Generate or import friend links as a one-pass stream and send them through a
-  second PostgreSQL `COPY` command without retaining the complete graph.
+- For a synthetic network, commit the user load before running any edge
+  function. Run every type's within-type function, then every type's
+  across-type function. Generators can query the committed user rows. Write
+  and commit each type's edges in bounded `COPY` batches before running the
+  next type. For a file-backed network, stream the imported edges through
+  `COPY` in the same transaction as the users.
 - Build secondary user, action, analytics, and friend-link indexes after all
   initial rows have been sent.
 - Run `ANALYZE` on the freshly populated user and friend-link tables and on the
@@ -124,10 +128,12 @@ instructions.
 - Reset the lifecycle state to "not stopping."
 - Configure and reset the database-owned clock extension.
 
-Row loading, index creation, planner-statistics collection, lifecycle
-initialization, and clock configuration use one transaction. Schema recreation
-happens immediately before that transaction. Other MPI ranks remain behind the
-setup barrier, so they cannot observe partial setup state.
+Index creation, planner-statistics collection, lifecycle initialization, and
+clock configuration share a transaction. For file-backed setup this is the
+same transaction that loads the rows. If synthetic edge generation fails,
+the users and any previously committed edge batches remain in the database.
+Schema recreation happens before loading any rows. Other MPI ranks remain
+behind the setup barrier until setup succeeds.
 
 The simulator is designed for runs with up to `1,000,000,000` users. User IDs
 and every user foreign key use PostgreSQL `INTEGER`. Setup rejects a population

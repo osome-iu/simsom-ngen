@@ -396,7 +396,8 @@ def _validate_function_selector(value: dict[str, Any], selector_name: str, paren
         specs = DefaultSetupDbPlanner._edge_generation_registry()
         registry = {name: getattr(DefaultSetupDbPlanner, specs[name].method_name) for name in allowed_functions}
         name, _ = resolve_one(value[selector_name], registry, field_name, runtime_count=1,
-                             runtime_keywords=("source_user_type", "users_by_type", "state", "progress"))
+                             runtime_keywords=("source_user_type", "users_by_type", "state", "progress"),
+                             allow_defaults=True)
     else:
         from db.worker import POST_DISTRIBUTION_FUNCTIONS
         name, _ = resolve_one(value[selector_name], POST_DISTRIBUTION_FUNCTIONS, field_name, runtime_count=2)
