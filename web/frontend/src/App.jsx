@@ -886,19 +886,19 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
       <div className="user-type-setting-row">
         <div className="user-type-setting-group">
           <h5>User quality distribution</h5>
-          <ConfigField label="Quality mix" description="1 means most users post good-quality content; 0 means most users post bad-quality content. Values in between produce a mix." value={qualityMix} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
+          <ConfigField description="1 means most users post good-quality content; 0 means most users post bad-quality content. Values in between produce a mix." value={qualityMix} min={0} max={1} step={0.05} onChange={(value) => onChange(["user_quality_distribution", "w"], value)} disabled={disabled} />
           {qualityMixInvalid && <p className="user-type-error" role="alert">Quality mix must be between 0 and 1.</p>}
         </div>
         <div className="user-type-setting-group">
           <h5>Activity level distribution</h5>
-          <ConfigField label="Activity level exponent" description="Exponent of the power-law distribution of active users." value={activity.power_law_exponent} min={-2.9} max={-1.1} step={0.1} onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "power_law_exponent"], value)} disabled={disabled} />
+          <ConfigField description="Exponent of the power-law activity level distribution for active users." value={activity.power_law_exponent} min={-2.9} max={-1.1} step={0.1} onChange={(value) => onChange(["activity_level_distribution", "power_law_activity", "power_law_exponent"], value)} disabled={disabled} />
           {exponentInvalid && <p className="user-type-error" role="alert">Enter a value greater than -3 and less than -1.</p>}
         </div>
       </div>
       <div className="user-type-setting-row">
         <div className="user-type-setting-group">
           <h5>Within-type networking</h5>
-          <ConfigField label="Average number of friends" description="Number of same-type users followed by each new user as the network is generated." value={randomWalk.avg_n_friend} min={1} step={1} onChange={changeFriendCount} disabled={disabled} />
+          <ConfigField label="Average number of friends" description="Average number of same-type users followed by each new user as the network is generated." value={randomWalk.avg_n_friend} min={1} step={1} onChange={changeFriendCount} disabled={disabled} />
         </div>
         <div className="user-type-setting-group">
           <h5>Cross-type networking</h5>
@@ -922,7 +922,7 @@ function ConfigGroup({ title, subtitle, className = "", children }) {
 function ConfigField({ label, description, value, onChange, disabled, min, max, step, emptyValue = "" }) {
   return (
     <label className="config-field">
-      <span>{label}</span>
+      {label && <span>{label}</span>}
       <input
         type="number"
         value={value}

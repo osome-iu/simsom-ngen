@@ -119,7 +119,9 @@ select:disabled, input:disabled { cursor: not-allowed; }
 .user-type-fields { margin-bottom: 0; }
 .user-type-setting-row { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
 .user-type-setting-group { min-width: 0; }
-.user-type-setting-group h5 { margin: 0 0 6px; color: #cbd5dd; font-size: 0.8rem; }
+.user-type-setting-group h5 { margin: 0 0 6px; }
+.user-type-setting-group h5, .user-type-fields > .config-field > span, .user-type-name > span { color: #cbd5dd; font-size: 0.8rem; font-weight: bold; line-height: 1.3; }
+.user-type-fields > .config-field, .user-type-name { gap: 6px; }
 .user-type-setting-note { margin: 0 0 8px; color: #82909d; font-size: 0.72rem; line-height: 1.5; }
 .user-type-setting-group > .config-field + .field-pair { margin-top: 12px; }
 .user-type-remove { padding: 4px 0; color: #8e9ba7; border: 0; background: transparent; font-size: 0.69rem; }
