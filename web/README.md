@@ -167,7 +167,8 @@ and custom types begin with zero users. Any active type, including Normal, can
 be removed; the Normal preset appears when Normal is not configured. Each type
 has an editable lurker ratio, quality mix, activity exponent, average number of
 friends, and cross-type link density. The activity exponent must be greater than
--3 and less than -1. The average number of friends defaults to 20. Quality lambda
+-3 and less than -1. The average number of friends defaults to 20, must be from
+10 through 200, and must be less than the number of users in a populated type. Quality lambda
 slope retains its configured default. Cross-type density ranges from 0 to 1 and controls links created by that type;
 other types can still follow it. The form also exposes feed inventory, action
 distributions, worker throughput, policy and analytics polling, termination

@@ -70,7 +70,7 @@ set; they are not necessarily the final public terminology or grouping.
 | Participation | Lurker ratio for each configured user type | Values from 0 through less than 1 |
 | User quality | Quality mix for each user type | From 0–1; lambda slope retains its configured default |
 | Activity | Power-law activity exponent for each user type | Greater than -3 and less than -1; spinner step 0.1, from -2.9 to -1.1 |
-| Within-type following | Average number of friends for each user type | Positive integer; defaults to 20 |
+| Within-type following | Average number of friends for each user type | Integer from 10 through 200; defaults to 20 and must be less than the number of users in a populated type |
 | Cross-type following | Cross-type link density for each user type | From 0–1; zero creates no cross-type links |
 | Feed construction | Feed size; inventory-size multiplier; out-of-network ratio | Positive multiplier; ratio from 0–1 |
 | Candidate lookback | Engagement lookback as a population multiplier | Positive number |

@@ -78,8 +78,8 @@ configuration initially shows only Normal. A user can add the canonical Bad
 actor settings or a custom type that copies the complete Normal settings. Bad
 actor and custom types start with `num_nodes` set to `0`. The form exposes each
 type's lurker ratio, quality mix, activity exponent, average number of friends,
-and cross-type link density. The dashboard defaults to 20 friends and adjusts
-the random-walk seed size as needed. Lambda slope retains its configured value.
+and cross-type link density. The average number of friends controls the
+within-type generator's `k_out` setting, which defaults to 20. Lambda slope retains its configured value.
 Any type can be removed from the
 individual run; Normal can be restored using its preset with its
 canonical population value.
