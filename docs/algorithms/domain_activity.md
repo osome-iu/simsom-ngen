@@ -202,11 +202,13 @@ key. No empirical calibration is involved.
   inventories.
 - The user model uses `user_behavior.feed_weight_components` to sample parent
   targets from viewed items.
-- The default RecSys weights include recency; the default user-behavior weights
-  omit it. Recency remains an available component for either list.
+- Exponential recency uses the batch's simulator clock and the retained source
+  event timestamp in either component list. The default RecSys list includes it.
+  To apply recency to target sampling, add it to the user-behavior list.
 - Current supported components are:
   - `appeal_component_function = {"post_appeal": {}}`;
-  - `recency_component_function = {"inverse_rank_recency": {}}`;
+  - `recency_component_function = {"exponential_recency": {"decay_rate_per_ms": 0.1}}`,
+    with a required finite, non-negative rate per simulated millisecond;
   - `relevance_component_function = {"profile_vector_n_content_embedding_cosine_relevance": {}}`;
   - `engagement_component_function = {"global_like_count": {}}`;
   - `engagement_component_function = {"global_repost_count": {}}`;

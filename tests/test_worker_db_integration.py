@@ -405,6 +405,34 @@ class WorkerPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(inventory.visible_to_user_ids[5], frozenset({1}))
         self.assertEqual(inventory.visible_to_user_ids[4], frozenset({2}))
 
+    def test_feed_age_uses_the_clock_and_repost_event_timestamp(self):
+        worker = self.worker_database()
+        action_table = self.controller.schema_name("action")
+        clock_table = self.controller.schema_name("simsom_clock_state")
+        self.controller.run_psql(f"""
+            UPDATE {clock_table} SET current_tick_ms = 3600000 WHERE singleton;
+            INSERT INTO {action_table} (creator_user_id, action_type, parent_action_id)
+            VALUES (2, 'repost', 1);
+        """)
+
+        repost_tick = worker.fetch_current_simulator_time_ms()
+        self.assertGreater(repost_tick, 3_600_000)
+        (candidate,) = worker.fetch_out_network_feed_inventory(limit=1)
+        self.assertEqual(candidate.action_id, 1)
+        self.assertEqual(candidate.other_properties["materialized_timestamp"], 10)
+        self.assertEqual(candidate.other_properties["source_timestamp"], repost_tick)
+
+        self.controller.run_psql(f"""
+            INSERT INTO {action_table} (creator_user_id, action_type, parent_action_id)
+            VALUES (2, 'like', 1);
+        """)
+
+        now_ms = worker.fetch_current_simulator_time_ms()
+        self.assertGreater(now_ms, repost_tick)
+        self.assertEqual(worker.fetch_current_simulator_time_ms(), now_ms)
+        (candidate,) = worker.fetch_out_network_feed_inventory(limit=1)
+        self.assertEqual(candidate.other_properties["source_timestamp"], repost_tick)
+
     def test_inventory_limits_precede_source_and_parent_moderation(self):
         table = self.controller.schema_name("action")
         self.controller.run_psql(f"""

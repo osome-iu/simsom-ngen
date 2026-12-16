@@ -49,6 +49,7 @@ implementation-facing details.
     `recsys.feed_size` and `worker.batch_size`;
   - fetch out-of-network inventory for the whole claimed batch;
   - fetch the shared in-network union for every claimed user;
+  - read the current simulator clock once for the batch;
   - map each user row into the worker-facing profile;
   - filter the shared in-network result for that user;
   - remove overlapping in-network action IDs from that user's out-of-network
@@ -124,10 +125,14 @@ key alone no longer satisfies the required configuration.
 - After filtering for a viewer, any eligible in-network event takes precedence
   over all out-of-network events for the same parent. Then deduplicate each
   surviving set by parent ID, keeping its largest source action ID.
-- Both RecSys and user-target recency scores use inverse rank of these surviving
-  source action IDs, newest first. Direct actions use their own IDs. Reposts use
-  their repost event IDs; parent IDs still identify displayed content and targets.
-  This does not reorder the final feed chronologically.
+- `exponential_recency` scores each surviving source event as
+  `exp(-decay_rate_per_ms * age_ms)`, where
+  `age_ms = max(0, clock_now_ms - source_timestamp_ms)` is the event's age in
+  simulated milliseconds.
+  RecSys and user target sampling share the batch clock value when they use
+  this component. For a repost, the repost row supplies the timestamp and the
+  parent action supplies the displayed content. The final feed is ordered by
+  total component weight.
 - RecSys receives unique candidates already tagged as `in_network` or `out_network`.
 - Engagement first limits history to the latest configured number of total action
   rows, then filters eligible child reactions inside that window. Excluded rows

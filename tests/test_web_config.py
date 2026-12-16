@@ -20,6 +20,7 @@ from web.api_server import (
     build_run_config,
     create_app,
     editable_config_defaults,
+    load_default_config,
 )
 
 
@@ -58,8 +59,14 @@ class WebConfigTests(unittest.TestCase):
 
     def test_build_run_config_accepts_current_editable_defaults(self) -> None:
         config = build_run_config(self.defaults)
+        simulator_defaults = load_default_config()
 
         _validate_required_config(config)
+        for section in ("recsys", "user_behavior"):
+            self.assertEqual(
+                config[section]["feed_weight_components"],
+                simulator_defaults[section]["feed_weight_components"],
+            )
         self.assertEqual(config["worker"]["idle_sleep_milliseconds"], 0)
         self.assertEqual(
             config["policy"]["rule_functions"]["below_quality_threshold"]["threshold"],

@@ -157,6 +157,9 @@ persisted action counters, and analytics aggregate counts use PostgreSQL
 - Controller setup calls `simsom_clock_configure_exponential(...)`.
 - The singleton `simsom_clock_state` row stores the current tick, distribution,
   calibrated lambda, and minimum step.
+- The worker reads the current tick once per batch without advancing it. Feed
+  scoring and target sampling use this tick to calculate exponential recency
+  when configured.
 - Each allocation locks that row, samples a positive exponential delta, adds it
   to `current_tick_ms`, and returns the new value.
 - Action writers acquire the same clock-row lock **before allocating action

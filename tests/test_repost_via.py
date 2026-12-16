@@ -22,8 +22,8 @@ class RepostViaTests(unittest.TestCase):
         executor = DefaultUserExecutor({
             "content_embedding_generation_function": {"dummy_content_embedding": {}},
             "feed_weight_components": [{
-                "recency_component_function": {"inverse_rank_recency": {}},
-                "importance_in": 1.0, "importance_out": 1.0,
+                "appeal_component_function": {"post_appeal": {}},
+                "importance_in": 0.0, "importance_out": 0.0,
             }],
         })
         user = UserProfile(user_id=3, user_type="normal", planned_action_count=1,

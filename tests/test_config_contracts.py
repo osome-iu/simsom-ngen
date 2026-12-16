@@ -89,15 +89,42 @@ class ConfigContractTests(unittest.TestCase):
             _validate_required_config(config)
 
     def test_default_recency_applies_only_to_recsys(self):
-        """RecSys ranks by recency while user behavior omits it by default."""
+        """RecSys configures exponential age decay; user behavior omits it."""
         recsys_components = CONFIG.config["recsys"]["feed_weight_components"]
         behavior_components = CONFIG.config["user_behavior"]["feed_weight_components"]
-        self.assertTrue(
-            any("recency_component_function" in component for component in recsys_components)
+        recency = next(
+            component["recency_component_function"]
+            for component in recsys_components
+            if "recency_component_function" in component
         )
+        self.assertEqual(recency, {"exponential_recency": {"decay_rate_per_ms": 0.1}})
         self.assertFalse(
             any("recency_component_function" in component for component in behavior_components)
         )
+
+    def test_exponential_recency_requires_valid_rate(self):
+        """The decay rate is explicit for RecSys and user behavior."""
+        for inputs, message in (
+            ({}, "missing required inputs: decay_rate_per_ms"),
+            ({"decay_rate_per_ms": -0.1}, "decay_rate_per_ms"),
+            ({"decay_rate_per_ms": float("nan")}, "finite"),
+            ({"decay_rate_per_ms": 0.1, "typo": 1}, "unknown inputs: typo"),
+        ):
+            with self.subTest(inputs=inputs):
+                config = copy.deepcopy(CONFIG.config)
+                self._component(config, "recsys", "recency_component_function")[
+                    "recency_component_function"
+                ] = {"exponential_recency": inputs}
+                with self.assertRaisesRegex(ValueError, message):
+                    _validate_required_config(config)
+
+        config = copy.deepcopy(CONFIG.config)
+        config["user_behavior"]["feed_weight_components"].append({
+            "recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.1}},
+            "importance_in": 1.0,
+            "importance_out": 1.0,
+        })
+        _validate_required_config(config)
 
     def test_missing_nested_config_field_raises(self):
         """Missing config fields should fail before runtime use."""

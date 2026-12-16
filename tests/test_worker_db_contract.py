@@ -249,6 +249,24 @@ class WorkerDbContractTests(unittest.TestCase):
                 1, lurker_ratio=0.0, planned_action_count=1
             )
 
+    def test_current_simulator_time_reads_clock_without_advancing_it(self):
+        """Feed age uses the persisted simulator tick, not host wall time."""
+        database = RecordingWorkerDatabase(outputs=["7200000"])
+
+        self.assertEqual(database.fetch_current_simulator_time_ms(), 7_200_000)
+        self.assertEqual(len(database.calls), 1)
+        sql, capture_output = database.calls[0]
+        self.assertTrue(capture_output)
+        self.assertIn('FROM "unit_test"."simsom_clock_state"', sql)
+        self.assertIn("current_tick_ms", sql)
+        self.assertNotIn("nextval", sql)
+
+        for invalid in ("", "not-a-timestamp", "-1"):
+            with self.subTest(invalid=invalid):
+                database = RecordingWorkerDatabase(outputs=[invalid])
+                with self.assertRaisesRegex(ValueError, "timestamp"):
+                    database.fetch_current_simulator_time_ms()
+
     def test_fetch_out_network_feed_inventory_reads_global_inventory(self):
         """Out-network inventory should read a global recent-action pool."""
         database = RecordingWorkerDatabase(

@@ -20,6 +20,7 @@ import uuid
 
 from db.core import (
     ACTION_TABLE,
+    CLOCK_STATE_TABLE,
     ActionRow,
     build_action_advisory_lock_sql,
     DatabaseSettings,
@@ -311,6 +312,9 @@ class WorkerDatabase(LifecycleDatabase, Protocol):
         See docs/algorithms/worker.md#inventory-rules.
         """
 
+    def fetch_current_simulator_time_ms(self) -> int:
+        """Return the database clock tick used to age feed candidates."""
+
     def write_actions(self, actions: Sequence[ActionWriteRecord]) -> None:
         """Persist generated action rows and any related table updates.
 
@@ -347,6 +351,23 @@ class PostgresWorkerDatabase(PostgresLifecycleMixin, PostgresClientBase):
         self.post_labeling_functions_by_user_type = (
             _resolve_user_type_post_labeling_functions(self.user_types_config)
         )
+
+    def fetch_current_simulator_time_ms(self) -> int:
+        """Read the current simulated millisecond tick without advancing it."""
+        clock_table = self._qualified_table(CLOCK_STATE_TABLE)
+        output = self.run_psql(
+            f"SELECT current_tick_ms FROM {clock_table} WHERE singleton;",
+            capture_output=True,
+        )
+        if output is None:
+            raise ValueError("Simulator clock returned no timestamp")
+        try:
+            now_ms = int(output)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Simulator clock returned an invalid timestamp") from exc
+        if now_ms < 0:
+            raise ValueError("Simulator clock returned a negative timestamp")
+        return now_ms
 
     def claim_user_batch(
         self,
@@ -650,6 +671,7 @@ class PostgresWorkerDatabase(PostgresLifecycleMixin, PostgresClientBase):
             SELECT
                 materialized_action.action_id,
                 materialized_action.creator_user_id,
+                -- A repost displays parent content but ages from the repost event.
                 source_action.timestamp,
                 materialized_action.action_type,
                 materialized_action.parent_action_id,
