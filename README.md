@@ -324,6 +324,19 @@ Press `Ctrl-C` to interrupt a run. The runner forwards the interruption to the
 MPI process group, waits for it to exit, and prints the log location without a
 Python traceback.
 
+#### Exit codes and failure messages
+
+The runner's exit code is the status seen by Docker Compose and other process managers. For MPI failures other than interrupts, the launcher code appears in the runner's message, while the runner uses the stable codes below.
+
+| Code | Meaning | Example |
+|---|---|---|
+| `0` | Successful completion | A configured analytics stopping criterion is reached and shutdown completes. |
+| `1` | Launch, setup, or runtime failure | Inconsistent data detected during setup, an MPI rank crash, or a shutdown acknowledgment timeout. |
+| `2` | CLI or configuration rejected before MPI starts | Invalid function inputs, missing configuration file, or an invalid process count. |
+| `130` | Interrupted by `Ctrl-C` | The runner stops the MPI process group. |
+
+Prelaunch errors identify the invalid argument or configuration field on stderr. An unhandled MPI role failure writes its rank, exception type, and cause to stderr and the configured log; the runner reports the MPI code and log path. Setup and analytics files may be incomplete after a failure. `controller.final_analytics_timeout_seconds` limits shutdown acknowledgment waits, not the whole run. A signal that kills the runner yields a signal-derived status; if only MPI is terminated, the runner exits `1`.
+
 The runner also prints the locations of two run-local JSONL files:
 
 - `termination_metrics.jsonl` contains one flushed lightweight termination

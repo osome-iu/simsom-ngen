@@ -85,6 +85,11 @@ def main() -> int:
         if rank == mpi_layout.rank(Role.CONTROLLER):
             print("SimSoM simulation interrupted by user.", flush=True)
         return 130
+    except Exception as exc:
+        message = f"SimSoM rank {rank} failed: {type(exc).__name__}: {exc}"
+        logger.exception(message)
+        print(message, file=sys.stderr, flush=True)
+        raise
 
     return 0
 
