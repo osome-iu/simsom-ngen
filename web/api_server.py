@@ -234,11 +234,6 @@ def editable_config_defaults() -> dict[str, Any]:
     editable: dict[str, Any] = {}
     for path in sorted(EDITABLE_CONFIG_PATHS):
         _set_path(editable, path, deepcopy(_get_path(default, path)))
-    # The dashboard uses a larger within-type network than the CLI defaults.
-    for user in editable["setup_db"]["user_types"].values():
-        random_walk = user["edge_generation"]["within_type_networking_function"]["random_walk"]
-        random_walk["avg_n_friend"] = 20
-        random_walk["seed_size"] = max(random_walk["seed_size"], 20)
     return editable
 
 
@@ -388,6 +383,14 @@ def _validate_editable_config(config: dict[str, Any]) -> None:
             seed_size = _integer(random_walk.get("seed_size"), f"{user_type} network seed size", minimum=1)
             if seed_size < friends:
                 raise ValueError(f"{user_type} network seed size must be at least the average number of friends")
+        homophily = within_type.get("network_with_clustering_hubs_homophily") if isinstance(within_type, dict) else None
+        if homophily is not None:
+            if not isinstance(homophily, dict):
+                raise ValueError(f"{user_type} within-type networking settings must be an object")
+            friends = _integer(homophily.get("k_out", 20), f"{user_type} average number of friends", minimum=10, maximum=200)
+            _number(homophily.get("network_randomness", 0.1), f"{user_type} network randomness", minimum=0.01, maximum=1)
+            if 0 < user["num_nodes"] <= friends:
+                raise ValueError(f"{user_type} user count must be greater than the average number of friends")
         cross_type = edges.get("cross_type_networking_function") if isinstance(edges, dict) else None
         if not isinstance(cross_type, dict) or len(cross_type) != 1:
             raise ValueError(f"{user_type} cross-type networking must select one function")

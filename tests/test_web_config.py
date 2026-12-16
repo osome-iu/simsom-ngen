@@ -30,9 +30,8 @@ class WebConfigTests(unittest.TestCase):
     def test_editable_defaults_use_current_simulator_fields(self) -> None:
         self.assertEqual(set(self.defaults["setup_db"]["user_types"]), {"normal", "bad"})
         for user in self.defaults["setup_db"]["user_types"].values():
-            walk = user["edge_generation"]["within_type_networking_function"]["random_walk"]
-            self.assertEqual(walk["avg_n_friend"], 20)
-            self.assertGreaterEqual(walk["seed_size"], 20)
+            network = user["edge_generation"]["within_type_networking_function"]["network_with_clustering_hubs_homophily"]
+            self.assertEqual(network, {"k_out": 20, "network_randomness": 0.1})
         self.assertIn(
             "edge_generation",
             self.defaults["setup_db"]["user_types"]["normal"],
@@ -113,12 +112,12 @@ class WebConfigTests(unittest.TestCase):
 
     def test_friend_count_is_validated_and_reaches_simulator(self) -> None:
         overrides = deepcopy(self.defaults)
-        walk = overrides["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["random_walk"]
-        walk.update(avg_n_friend=25, seed_size=25)
-        self.assertEqual(build_run_config(overrides)["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["random_walk"], walk)
-        for friends, seed in ((0, 25), (1.5, 25), (26, 25)):
-            with self.subTest(friends=friends, seed=seed):
-                walk.update(avg_n_friend=friends, seed_size=seed)
+        network = overrides["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["network_with_clustering_hubs_homophily"]
+        network["k_out"] = 25
+        self.assertEqual(build_run_config(overrides)["setup_db"]["user_types"]["normal"]["edge_generation"]["within_type_networking_function"]["network_with_clustering_hubs_homophily"], network)
+        for friends in (9, 10.5, 201, 10000):
+            with self.subTest(friends=friends):
+                network["k_out"] = friends
                 with self.assertRaises(ValueError):
                     build_run_config(overrides)
 

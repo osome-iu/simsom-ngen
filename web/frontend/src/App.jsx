@@ -694,9 +694,13 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
       setUserTypeError("Activity level exponent must be greater than -3 and less than -1.");
       return;
     }
-    const friends = draft.edge_generation.within_type_networking_function.random_walk.avg_n_friend;
-    if (!Number.isInteger(friends) || friends < 1) {
-      setUserTypeError("Average number of friends must be a positive integer.");
+    const friends = draft.edge_generation.within_type_networking_function.network_with_clustering_hubs_homophily.k_out;
+    if (!Number.isInteger(friends) || friends < 10 || friends > 200) {
+      setUserTypeError("Average number of friends must be an integer between 10 and 200.");
+      return;
+    }
+    if (draft.num_nodes > 0 && draft.num_nodes <= friends) {
+      setUserTypeError("Number of users must be greater than the average number of friends.");
       return;
     }
     if (!Number.isFinite(activity.minimum_activity_level) || activity.minimum_activity_level <= 0
@@ -853,7 +857,7 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
 
 function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
   const activity = userType.activity_level_distribution.power_law_activity;
-  const randomWalk = userType.edge_generation.within_type_networking_function.random_walk;
+  const withinType = userType.edge_generation.within_type_networking_function.network_with_clustering_hubs_homophily;
   const crossType = userType.edge_generation.cross_type_networking_function;
   const followerSettings = crossType.power_law_by_followers_sparse;
   const exponentInvalid = !Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent <= -3 || activity.power_law_exponent >= -1;
@@ -863,12 +867,7 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
   const crossTypeDensityInvalid = !Number.isFinite(crossTypeDensity) || crossTypeDensity < 0 || crossTypeDensity > 1;
 
   function changeFriendCount(value) {
-    const defaultSeedSize = normalDefaults.edge_generation.within_type_networking_function.random_walk.seed_size;
-    onChange(["edge_generation", "within_type_networking_function", "random_walk"], {
-      ...randomWalk,
-      avg_n_friend: value,
-      seed_size: Number.isInteger(value) ? Math.max(defaultSeedSize, value) : defaultSeedSize,
-    });
+    onChange(["edge_generation", "within_type_networking_function", "network_with_clustering_hubs_homophily", "k_out"], value);
   }
 
   function changeCrossTypeDensity(density) {
@@ -898,7 +897,7 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
       <div className="user-type-setting-row">
         <div className="user-type-setting-group">
           <h5>Within-type networking</h5>
-          <ConfigField label="Average number of friends" description="Average number of same-type users followed by each new user as the network is generated." value={randomWalk.avg_n_friend} min={1} step={1} onChange={changeFriendCount} disabled={disabled} />
+          <ConfigField label="Average number of friends" description="Average number of same-type users followed by each user in the initial network." value={withinType.k_out} min={10} max={200} step={1} onChange={changeFriendCount} disabled={disabled} />
         </div>
         <div className="user-type-setting-group">
           <h5>Cross-type networking</h5>
