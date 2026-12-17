@@ -46,7 +46,7 @@ def main():
     pre_args, _ = pre_parser.parse_known_args()
     try:
         init_config(pre_args.simulator_spec)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, FileNotFoundError) as exc:
         logging.getLogger(__name__).error("Invalid simulator configuration: %s", exc)
         raise SystemExit(2) from None
 
@@ -75,11 +75,15 @@ def main():
         f"SimSoM analytics output: {display_path(analytics_output_path)}",
         flush=True,
     )
-    _print_run_status(
-        f"SimSoM simulation is running. Follow progress in: {display_log_path}",
-    )
-    mpi_layout = MpiLayout.from_config(CONFIG.mpi)
-    default_num_procs = _default_num_procs(CONFIG.mpi, mpi_layout)
+
+    try:
+        mpi_layout = MpiLayout.from_config(CONFIG.mpi)
+        default_num_procs = _default_num_procs(CONFIG.mpi, mpi_layout)
+    except (ValueError, TypeError) as exc:
+        message = f"Invalid simulator configuration: {exc}"
+        logger.error(message)
+        print(message, file=sys.stderr, flush=True)
+        raise SystemExit(2) from None
 
     parser = argparse.ArgumentParser(description="Run the MPI simulation.")
 
@@ -122,7 +126,7 @@ def main():
     args = parser.parse_args()
 
     if args.num_procs < mpi_layout.minimum_size:
-        raise ValueError(
+        parser.error(
             f"num_procs must be at least {mpi_layout.minimum_size} for the configured MPI layout"
         )
 
@@ -130,12 +134,19 @@ def main():
     for val in [args.script, args.mpiexec, args.python_exec]:
         if any(x in str(val) for x in ["rm -rf", "rm -r", "rm ", "sudo", ">", "|", ";"]):
             logger.error(f"Unsafe command detected in argument: {val}")
-            raise ValueError("Unsafe command detected in arguments. Aborting.")
+            parser.error("Unsafe command detected in arguments. Aborting.")
 
-    command = [args.mpiexec, "-n", str(args.num_procs), args.python_exec, args.script]
+    # mpi4py aborts the MPI job when one rank raises instead of leaving peers waiting.
+    command = [
+        args.mpiexec, "-n", str(args.num_procs), args.python_exec,
+        "-m", "mpi4py", args.script,
+    ]
     if args.simulator_spec:
         command.extend(["--simulator_spec", args.simulator_spec])
 
+    _print_run_status(
+        f"SimSoM simulation is running. Follow progress in: {display_log_path}",
+    )
     logger.info("Running command: %s", display_command(command))
     try:
         return_code = _run_mpi_command(command)
@@ -146,18 +157,18 @@ def main():
             raise subprocess.CalledProcessError(return_code, command)
     except subprocess.CalledProcessError as exc:
         message = (
-            f"SimSoM simulation failed with exit code {exc.returncode}. "
+            f"SimSoM simulation failed (runner exit code 1; MPI exit code {exc.returncode}). "
             f"Log file: {display_log_path}"
         )
         logger.error(message)
         print(message, flush=True)
-        raise
+        raise SystemExit(1) from None
     except KeyboardInterrupt:
         _print_interrupted(logger, display_log_path)
         raise SystemExit(130)
     except OSError as exc:
         message = (
-            f"SimSoM simulation could not start MPI: {exc}. "
+            f"SimSoM simulation could not start MPI (runner exit code 1): {exc}. "
             f"Log file: {display_log_path}"
         )
         logger.error(message)
