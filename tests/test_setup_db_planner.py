@@ -41,8 +41,7 @@ def post_distribution_selector():
 
 def edge_function_config(name):
     inputs = {"density_uniform_sparse": {"density": 0.0003},
-              "power_law_by_followers_sparse": {"density": 0.0003, "power_law_exponent": 1.0},
-              "random_walk": {"seed_size": 3, "avg_n_friend": 3, "probability_follow": 0.5}}
+              "preferential_attachment": {"density": 0.0003}}
     return {name: inputs.get(name, {})}
 
 
@@ -627,34 +626,13 @@ graph [
                 )
             )
 
-    def test_power_law_cross_type_uses_current_follower_counts(self):
-        """Power-law generation should weight candidates by existing followers."""
+    def test_preferential_attachment_uses_current_follower_counts(self):
+        """Cross-type sampling should use weights based on existing followers."""
+        observed_weights = []
 
-        class CapturingSampler:
-            weights = None
-
-            @classmethod
-            def from_follower_counts(
-                cls,
-                candidate_ids,
-                follower_counts,
-                power_law_exponent,
-            ):
-                cls.weights = [
-                    (float(follower_counts[int(user_id) - 1]) + 1.0)
-                    ** power_law_exponent
-                    for user_id in candidate_ids
-                ]
-                return cls()
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_args):
-                return None
-
-            def sample_without_replacement(self, _count, _blocked_indexes=None):
-                return []
+        def capture_weights(sampler, _count):
+            observed_weights.extend(sampler.weights)
+            return []
 
         planner = DefaultSetupDbPlanner(
             SimpleNamespace(user_types={}),
@@ -675,10 +653,14 @@ graph [
             ],
         }
 
-        with patch.object(setup_db_module, "_WeightedIndexSampler", CapturingSampler):
+        with patch.object(
+            setup_db_module._WeightedIndexSampler,
+            "sample_without_replacement",
+            capture_weights,
+        ):
             list(
-                planner._generate_power_law_by_followers_edges(
-                    density=0.0003, power_law_exponent=1.0,
+                planner._generate_preferential_attachment_edges(
+                    density=0.0003,
                     source_user_type="normal",
                     users_by_type=users_by_type,
                     state=state,
@@ -686,7 +668,7 @@ graph [
             )
         state.close()
 
-        self.assertEqual(CapturingSampler.weights, [3.0, 2.0])
+        self.assertEqual(observed_weights, [3.0, 2.0])
 
     def test_sparse_generators_stream_unique_non_self_edges(self):
         """Sparse wrappers should stream valid edges without a global edge set."""
@@ -711,7 +693,7 @@ graph [
 
         for generation_function in (
             planner._generate_density_uniform_edges,
-            planner._generate_power_law_by_followers_edges,
+            planner._generate_preferential_attachment_edges,
         ):
             state = setup_db_module._NetworkGenerationState(
                 population_size * 2,
@@ -720,7 +702,6 @@ graph [
             edges = list(
                 generation_function(
                     density=0.0003,
-                    **({"power_law_exponent": 1.0} if generation_function == planner._generate_power_law_by_followers_edges else {}),
                     source_user_type="normal",
                     users_by_type=users_by_type,
                     state=state,
@@ -730,45 +711,6 @@ graph [
             pairs = [(edge.user_id, edge.friend_id) for edge in edges]
             self.assertEqual(len(pairs), len(set(pairs)))
             self.assertTrue(all(user_id != friend_id for user_id, friend_id in pairs))
-
-    def test_random_walk_does_not_materialize_growing_user_prefixes(self):
-        """Random walk should index earlier users instead of slicing each prefix."""
-
-        class PrefixGuardList(list):
-            def __getitem__(self, index):
-                if (
-                    isinstance(index, slice)
-                    and index.stop is not None
-                    and index.stop > 3
-                ):
-                    raise AssertionError("growing user prefix was materialized")
-                return super().__getitem__(index)
-
-        planner = DefaultSetupDbPlanner(
-            SimpleNamespace(user_types={}),
-            SimpleNamespace(),
-        )
-        source_users = PrefixGuardList(
-            UserRecord(user_id=user_id, user_type="normal")
-            for user_id in range(1, 101)
-        )
-        edges = list(
-            planner._generate_random_walk_edges(
-                source_user_type="normal",
-                users_by_type={"normal": source_users},
-                parameters={
-                    "seed_size": 3,
-                    "avg_n_friend": 3,
-                    "probability_follow": 0.5,
-                },
-                state=setup_db_module._NetworkGenerationState(
-                    len(source_users),
-                    track_follower_counts=False,
-                ),
-            )
-        )
-
-        self.assertEqual(len(edges), 297)
 
     def test_large_loop_refreshes_counter_before_first_whole_percent(self):
         """Large runs should expose current counts before reaching one percent."""
@@ -813,7 +755,6 @@ graph [
                 sampler = setup_db_module._WeightedIndexSampler.from_follower_counts(
                     candidate_ids,
                     follower_counts,
-                    1.0,
                 )
         try:
             self.assertEqual(sampler._weights_storage.storage_kind, "temporary_file")
@@ -822,112 +763,6 @@ graph [
             self.assertAlmostEqual(sampler._total_weight(), 65.0)
         finally:
             sampler.close()
-
-    def test_random_walk_creates_clustered_growth_edges(self):
-        """Random-walk growth should follow the selected target's successors."""
-        planner = DefaultSetupDbPlanner(
-            SimpleNamespace(user_types={}),
-            SimpleNamespace(),
-        )
-        users_by_type = {
-            "normal": [
-                UserRecord(user_id=user_id, user_type="normal")
-                for user_id in range(1, 7)
-            ]
-        }
-        edges = list(
-            planner._generate_random_walk_edges(
-                source_user_type="normal",
-                users_by_type=users_by_type,
-                parameters={
-                    "seed_size": 3,
-                    "avg_n_friend": 3,
-                    "probability_follow": 1.0,
-                },
-                state=setup_db_module._NetworkGenerationState(
-                    6,
-                    track_follower_counts=False,
-                ),
-            )
-        )
-
-        generated_pairs = [(edge.user_id, edge.friend_id) for edge in edges]
-        normal_user_ids = {user.user_id for user in users_by_type["normal"]}
-        self.assertGreater(len(generated_pairs), 0)
-        self.assertEqual(len(generated_pairs), len(set(generated_pairs)))
-        self.assertTrue(
-            all(
-                user_id in normal_user_ids
-                and friend_id in normal_user_ids
-                and user_id != friend_id
-                for user_id, friend_id in generated_pairs
-            )
-        )
-        self.assertEqual(
-            sum(user_id == 5 for user_id, _ in generated_pairs),
-            3,
-        )
-
-    def test_random_walk_rejects_seed_smaller_than_link_count(self):
-        """Random-walk setup should reject an undersized initial seed."""
-        planner = DefaultSetupDbPlanner(
-            SimpleNamespace(user_types={}),
-            SimpleNamespace(),
-        )
-
-        with self.assertRaisesRegex(ValueError, "seed_size must not be smaller"):
-            list(
-                planner._generate_random_walk_edges(
-                    source_user_type="normal",
-                    users_by_type={
-                        "normal": [
-                            UserRecord(user_id=user_id, user_type="normal")
-                            for user_id in range(1, 6)
-                        ]
-                    },
-                    parameters={
-                        "seed_size": 2,
-                        "avg_n_friend": 3,
-                        "probability_follow": 1.0,
-                    },
-                    state=setup_db_module._NetworkGenerationState(
-                        5,
-                        track_follower_counts=False,
-                    ),
-                )
-            )
-
-    def test_random_walk_allows_seed_equal_to_link_count(self):
-        """Random-walk setup should allow a seed equal to the link budget."""
-        planner = DefaultSetupDbPlanner(
-            SimpleNamespace(user_types={}),
-            SimpleNamespace(),
-        )
-        edges = list(
-            planner._generate_random_walk_edges(
-                source_user_type="normal",
-                users_by_type={
-                    "normal": [
-                        UserRecord(user_id=user_id, user_type="normal")
-                        for user_id in range(1, 5)
-                    ]
-                },
-                parameters={
-                    "seed_size": 3,
-                    "avg_n_friend": 3,
-                    "probability_follow": 1.0,
-                },
-                state=setup_db_module._NetworkGenerationState(
-                    4,
-                    track_follower_counts=False,
-                ),
-            )
-        )
-
-        self.assertEqual(
-            sum(edge.user_id == 4 for edge in edges),
-            3,
-        )
 
 
 if __name__ == "__main__":

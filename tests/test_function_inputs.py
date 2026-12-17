@@ -100,9 +100,9 @@ class FunctionInputTests(unittest.TestCase):
     def test_network_inputs_are_required(self):
         config = copy.deepcopy(CONFIG.config)
         config["setup_db"]["user_types"]["normal"]["edge_generation"][
-            "within_type_networking_function"
-        ] = {"random_walk": {"seed_size": 3, "avg_n_friend": 3}}
-        with self.assertRaisesRegex(ValueError, "missing required inputs: probability_follow"):
+            "cross_type_networking_function"
+        ] = {"preferential_attachment": {}}
+        with self.assertRaisesRegex(ValueError, "missing required inputs: density"):
             _validate_required_config(config)
 
     def test_custom_termination_threshold_changes_the_decision(self):

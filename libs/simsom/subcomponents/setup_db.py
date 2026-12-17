@@ -258,9 +258,8 @@ class _WeightedIndexSampler:
         cls,
         candidate_ids: Sequence[int],
         follower_counts: np.ndarray,
-        power_law_exponent: float,
     ) -> "_WeightedIndexSampler":
-        """Build disk-capable weights for a compact cross-type candidate index."""
+        """Build weights from follower counts plus one, using disk storage if needed."""
         sampler = cls.__new__(cls)
         sampler._weights_storage = None
         sampler._tree_storage = None
@@ -289,10 +288,7 @@ class _WeightedIndexSampler:
                     len(candidate_ids),
                 )
                 ids = _user_id_array_slice(candidate_ids, start, stop)
-                sampler.weights[start:stop] = np.power(
-                    follower_counts[ids - 1].astype(np.float64) + 1.0,
-                    power_law_exponent,
-                )
+                sampler.weights[start:stop] = follower_counts[ids - 1].astype(np.float64) + 1.0
             sampler._build_tree()
         except BaseException:
             sampler.close()
@@ -1117,13 +1113,12 @@ class DefaultSetupDbPlanner:
 
         See docs/algorithms/controller.md#density_uniform_sparse.
         """
-        parameters = {"density": density}
         source_users = _user_id_sequence(users_by_type.get(source_user_type, ()))
         for index, user_id in enumerate(source_users, start=1):
             user_id = int(user_id)
             blocked_indexes = {index - 1}
             candidate_count = len(source_users) - 1
-            target_count = self._target_edge_count(candidate_count, parameters)
+            target_count = self._target_edge_count(candidate_count, density)
             target_indexes = self._sample_available_indexes(
                 len(source_users),
                 target_count,
@@ -1133,184 +1128,6 @@ class DefaultSetupDbPlanner:
                 target_id = int(source_users[target_index])
                 yield FollowerNetworkRecord(user_id=user_id, friend_id=target_id)
             self._update_loop_progress(index, len(source_users), progress)
-
-    def _generate_random_walk_edges(
-        self,
-        *,
-        source_user_type: str,
-        users_by_type: dict[str, Sequence[int]],
-        parameters: dict[str, Any],
-        state: _NetworkGenerationState,
-        progress: Callable[[int], None] | None = None,
-    ) -> Iterator[FollowerNetworkRecord]:
-        """
-        Add within-type links using a random-walk growth model.
-
-        The algorithm is based on *Random Walk Model*, Section 5.5.3,
-        https://doi.org/10.1017/9781108653947, and follows the corresponding
-        growth model:
-
-        1. Start with a fully connected directed group of `seed_size` users.
-        2. For every later user, choose one earlier user uniformly.
-        3. For each remaining link, independently choose either a neighbor of
-           the first selected user or another earlier user uniformly.
-        4. Sample without replacement when multiple choices are available.
-
-        Parameters:
-            seed_size: Number of users in the initial fully connected seed. It
-                must not be smaller than `avg_n_friend`.
-            avg_n_friend: Number of outgoing links created for each new user.
-            probability_follow: Chance that each remaining link follows one of
-                the selected user's outgoing links.
-        """
-        source_users = _user_id_sequence(users_by_type.get(source_user_type, ()))
-        seed_size = _require_positive_int(
-            _config_value(parameters, "seed_size"),
-            "seed_size",
-        )
-        avg_n_friend = _require_positive_int(
-            _config_value(parameters, "avg_n_friend"),
-            "avg_n_friend",
-        )
-        if seed_size < avg_n_friend:
-            raise ValueError("seed_size must not be smaller than avg_n_friend")
-        probability_follow = _require_probability(
-            _config_value(parameters, "probability_follow"),
-            "probability_follow",
-        )
-        if len(source_users) < 2: # can't self-link
-            return
-
-        seed_size = min(len(source_users), seed_size) # edge case: smaller network than seed_size
-        adjacency_width = max(avg_n_friend, seed_size - 1)
-        adjacency_dtype = _smallest_unsigned_dtype(len(source_users))
-        with _CompactArray(
-            (len(source_users), adjacency_width),
-            adjacency_dtype,
-            zero=True,
-        ) as adjacency_storage:
-            adjacency = adjacency_storage.array
-            if self.setup_progress is not None:
-                self.setup_progress.update(
-                    adjacency_storage=adjacency_storage.storage_kind,
-                    adjacency_storage_bytes=adjacency_storage.nbytes,
-                    adjacency_index_width_bits=np.dtype(adjacency_dtype).itemsize * 8,
-                )
-
-            for source_index in range(seed_size):
-                source_id = int(source_users[source_index])
-                write_index = 0
-                for target_index in range(seed_size):
-                    if source_index == target_index:
-                        continue
-                    target_id = int(source_users[target_index])
-                    adjacency[source_index, write_index] = target_index + 1
-                    write_index += 1
-                    yield FollowerNetworkRecord(
-                        user_id=source_id,
-                        friend_id=target_id,
-                    )
-            self._update_loop_progress(seed_size, len(source_users), progress)
-
-            for source_index in range(seed_size, len(source_users)):
-                source_id = int(source_users[source_index])
-                first_target_index = int(np.random.randint(0, source_index))
-                first_target_id = int(source_users[first_target_index])
-                selected_target_indexes = {first_target_index}
-                adjacency[source_index, 0] = first_target_index + 1
-                yield FollowerNetworkRecord(
-                    user_id=source_id,
-                    friend_id=first_target_id,
-                )
-
-                remaining_count = avg_n_friend - 1
-                n_followed_friends = int(
-                    np.random.binomial(remaining_count, probability_follow)
-                )
-                closure_candidates = []
-                for encoded_target_index in adjacency[first_target_index]:
-                    if encoded_target_index == 0:
-                        continue
-                    target_index = int(encoded_target_index) - 1
-                    if (
-                        target_index < source_index
-                        and target_index not in selected_target_indexes
-                    ):
-                        target_id = int(source_users[target_index])
-                        closure_candidates.append((target_index, target_id))
-
-                closure_count = min(n_followed_friends, len(closure_candidates))
-                selected_targets = []
-                if closure_count:
-                    closure_indexes = np.random.choice(
-                        len(closure_candidates),
-                        size=closure_count,
-                        replace=False,
-                    )
-                    for candidate_index in np.atleast_1d(closure_indexes):
-                        target_index, target_id = closure_candidates[
-                            int(candidate_index)
-                        ]
-                        selected_target_indexes.add(target_index)
-                        selected_targets.append((target_index, target_id))
-
-                random_count = remaining_count - len(selected_targets)
-                if random_count:
-                    random_indexes = self._sample_available_indexes(
-                        source_index,
-                        random_count,
-                        selected_target_indexes,
-                    )
-                    selected_targets.extend(
-                        (target_index, int(source_users[target_index]))
-                        for target_index in random_indexes
-                    )
-
-                for target_offset, (target_index, target_id) in enumerate(
-                    selected_targets,
-                    start=1,
-                ):
-                    adjacency[source_index, target_offset] = target_index + 1
-                    yield FollowerNetworkRecord(
-                        user_id=source_id,
-                        friend_id=target_id,
-                    )
-                self._update_loop_progress(
-                    source_index + 1,
-                    len(source_users),
-                    progress,
-                )
-
-    @edge_generation_function(
-        "random_walk",
-        phases=(WITHIN_TYPE_NETWORKING_PHASE,)
-    )
-    def _generate_random_walk(
-        self,
-        *,
-        source_user_type: str,
-        users_by_type: dict[str, Sequence[int]],
-        state: _NetworkGenerationState,
-        seed_size: int,
-        avg_n_friend: int,
-        probability_follow: float,
-        progress: Callable[[int], None] | None = None,
-    ) -> Iterator[FollowerNetworkRecord]:
-        """Run random-walk growth with the configured seed, link count and closure probability.
-
-        See docs/algorithms/controller.md#random_walk.
-        """
-        return self._generate_random_walk_edges(
-            source_user_type=source_user_type,
-            users_by_type=users_by_type,
-            parameters={
-                "seed_size": seed_size,
-                "avg_n_friend": avg_n_friend,
-                "probability_follow": probability_follow,
-            },
-            state=state,
-            progress=progress,
-        )
 
     @edge_generation_function(
         "network_with_clustering_hubs_homophily",
@@ -1408,31 +1225,26 @@ class DefaultSetupDbPlanner:
             self._update_loop_progress(source_index, net_size, progress)
 
     @edge_generation_function(
-        "power_law_by_followers_sparse",
+        "preferential_attachment",
         phases=(CROSS_TYPE_NETWORKING_PHASE,),
         requires_follower_counts=True,
     )
-    def _generate_power_law_by_followers_edges(
+    def _generate_preferential_attachment_edges(
         self,
         *,
         source_user_type: str,
         users_by_type: dict[str, Sequence[int]],
         state: _NetworkGenerationState,
         density: float,
-        power_law_exponent: float,
         progress: Callable[[int], None] | None = None,
     ) -> Iterator[FollowerNetworkRecord]:
         """Append cross-type edges weighted by target follower counts.
 
-        Configuration supplies density and the power-law exponent. Compact follower
-        counts include edges produced by earlier phases.
+        Each target's weight is its current follower count plus one, so users
+        with no followers can still be selected.
 
-        See docs/algorithms/controller.md#power_law_by_followers_sparse.
+        See docs/algorithms/controller.md#preferential_attachment.
         """
-        parameters = {
-            "density": density,
-            "power_law_exponent": power_law_exponent,
-        }
         source_users = _user_id_sequence(users_by_type.get(source_user_type, ()))
         if not len(source_users):
             return
@@ -1446,21 +1258,16 @@ class DefaultSetupDbPlanner:
         cross_type_candidates = _concatenate_user_id_sequences(candidate_sequences)
         follower_counts = state.follower_counts
         if follower_counts is None:
-            raise RuntimeError("power-law generation requires follower counts")
-        power_law_exponent = _require_positive_number(
-            _config_value(parameters, "power_law_exponent"),
-            "power_law_exponent",
-        )
+            raise RuntimeError("preferential-attachment generation requires follower counts")
         with _WeightedIndexSampler.from_follower_counts(
             cross_type_candidates,
             follower_counts,
-            power_law_exponent,
         ) as sampler:
             for index, user_id_value in enumerate(source_users, start=1):
                 user_id = int(user_id_value)
                 target_count = self._target_edge_count(
                     len(cross_type_candidates),
-                    parameters,
+                    density,
                 )
                 selected_indexes = sampler.sample_without_replacement(target_count)
                 for target_index in selected_indexes:
@@ -1471,8 +1278,7 @@ class DefaultSetupDbPlanner:
                     )
                     sampler.set_weight(
                         target_index,
-                        (float(follower_counts[target_id - 1]) + 1.0)
-                        ** power_law_exponent,
+                        float(follower_counts[target_id - 1]) + 1.0,
                     )
                 self._update_loop_progress(index, len(source_users), progress)
 
@@ -1737,22 +1543,11 @@ class DefaultSetupDbPlanner:
         return selected
 
     @staticmethod
-    def _target_edge_count(candidate_count: int, parameters: dict[str, Any]) -> int:
-        """Return the configured target count, capped by valid candidates."""
+    def _target_edge_count(candidate_count: int, density: float) -> int:
+        """Round the density-based target count and cap it at the candidate count."""
         if candidate_count <= 0:
             return 0
-        if "target_edge_count" in parameters:
-            return min(
-                candidate_count,
-                _require_non_negative_int(
-                    parameters["target_edge_count"],
-                    "target_edge_count",
-                ),
-            )
-        density = _require_non_negative_number(
-            _config_value(parameters, "density"),
-            "density",
-        )
+        density = _require_non_negative_number(density, "density")
         return min(
             candidate_count,
             DefaultSetupDbPlanner._probabilistically_round(candidate_count * density),
@@ -2415,14 +2210,6 @@ def _require_non_negative_int(value: Any, field_name: str) -> int:
     if value < 0:
         raise ValueError(f"{field_name} must be greater than or equal to 0")
     return value
-
-
-def _require_positive_int(value: Any, field_name: str) -> int:
-    """Require a whole-number setting greater than zero."""
-    number = _require_non_negative_int(value, field_name)
-    if number == 0:
-        raise ValueError(f"{field_name} must be greater than 0")
-    return number
 
 
 def _require_number(value: Any, field_name: str) -> float:

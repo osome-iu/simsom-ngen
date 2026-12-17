@@ -36,9 +36,8 @@ from subcomponents.setup_db import DefaultSetupDbPlanner
 NETWORK_INPUTS = {
     'no_edges': {},
     'density_uniform_sparse': {'density': 1.0},
-    'random_walk': {'seed_size': 2, 'avg_n_friend': 2, 'probability_follow': 0.8},
     'network_with_clustering_hubs_homophily': {'k_out': 20, 'network_randomness': 0.1},
-    'power_law_by_followers_sparse': {'density': 1.0, 'power_law_exponent': 2.0},
+    'preferential_attachment': {'density': 1.0},
 }
 ACTIVITY_INPUTS = {'power_law_activity': {
     'power_law_exponent': 3.0, 'minimum_activity_level': 2.0, 'maximum_activity_level': 3.0,
@@ -128,8 +127,8 @@ class ConfigurableFunctionTests(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(*embedding), math.hypot(*profile))
 
     def test_every_network_function_executes_with_nondefault_inputs(self):
-        for within, within_count in [('no_edges', 0), ('density_uniform_sparse', 60), ('random_walk', 20)]:
-            for cross, cross_count in [('no_edges', 0), ('power_law_by_followers_sparse', 72)]:
+        for within, within_count in [('no_edges', 0), ('density_uniform_sparse', 60)]:
+            for cross, cross_count in [('no_edges', 0), ('preferential_attachment', 72)]:
                 with self.subTest(within=within, cross=cross):
                     config = configuration()
                     for value in config['setup_db']['user_types'].values():
