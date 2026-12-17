@@ -247,24 +247,19 @@ class ConfigurableFunctionTests(unittest.TestCase):
                         resolve_component_function(selector, selected)
         self.assertEqual(visited, set(expected) | {'exponential_recency'})
 
-    def test_exponential_recency_uses_configured_decay_rate(self):
+    def test_exponential_recency_uses_configured_half_life(self):
         user = recsys.UserProfile(user_id=1, user_type='normal')
         item = recsys.FeedCandidate(action_id=1, creator_user_id=2, action_type='post', timestamp=10)
         selector = 'recency_component_function'
         for selection in (
-            {'exponential_recency': {'decay_rate_per_ms': 0.5}},
-            SimpleNamespace(exponential_recency=SimpleNamespace(decay_rate_per_ms=0.5)),
+            {'exponential_recency': {'half_life_ms': 2}},
+            SimpleNamespace(exponential_recency=SimpleNamespace(half_life_ms=2)),
         ):
-            with self.subTest(selection=selection):
-                component = recsys._parse_weight_components([{
-                    selector: selection, 'importance_in': 1.0, 'importance_out': 1.0,
-                }], 'recsys.feed_weight_components')[0]
-                self.assertAlmostEqual(component['function'](user, item, 12), math.exp(-1.0))
-        user_component = user_executor._parse_weight_components([{
-            selector: {'exponential_recency': {'decay_rate_per_ms': 0.5}},
-            'importance_in': 1.0, 'importance_out': 1.0,
-        }], 'user_behavior.feed_weight_components')[0]
-        self.assertAlmostEqual(user_component['function'](user, item, 12), math.exp(-1.0))
+            entry = {selector: selection, 'importance_in': 1.0, 'importance_out': 1.0}
+            for parser in (recsys._parse_weight_components, user_executor._parse_weight_components):
+                with self.subTest(selection=selection, consumer=parser.__module__):
+                    component = parser([entry], 'components')[0]
+                    self.assertEqual(component['function'](user, item, 12), 0.5)
 
     def test_parameterized_extensions_use_the_same_design_in_every_consumer(self):
         # String annotations deliberately exercise modules using future annotations.

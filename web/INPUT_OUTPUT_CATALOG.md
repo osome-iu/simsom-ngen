@@ -138,11 +138,11 @@ Every feed-weight component has a non-negative `importance_in` and
 
 The default recommendation list has seven components. Six have both weights
 set to `1.0`. The appeal component has both weights set to `0.0`.
-`exponential_recency` requires a finite, non-negative `decay_rate_per_ms`
-and RecSys defaults to `0.1`. The configured rate multiplies the source
-event's age in simulated milliseconds, measured against the clock tick read
-once for the batch. For a repost, the repost row supplies the timestamp and
-its parent supplies the displayed content. See the [recency formula](../docs/algorithms/simulation.md#recommendation-system-recsys-model).
+`exponential_recency` requires `half_life_ms` to be a positive integer. RecSys
+defaults to `259200000` milliseconds, or three simulated days. The score halves
+each time the source event ages by one half-life, using the clock tick read
+once for the batch. For a repost, the repost row supplies the timestamp and its
+parent supplies the displayed content. See the [recency formula](../docs/algorithms/simulation.md#recommendation-system-recsys-model).
 
 #### User action behavior
 

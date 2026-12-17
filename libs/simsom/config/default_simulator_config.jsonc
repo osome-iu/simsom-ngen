@@ -196,8 +196,8 @@
         // importance_out does the same for out-of-network candidates.
         "feed_weight_components": [
             {"appeal_component_function": {"post_appeal": {}}, "importance_in": 0.0, "importance_out": 0.0},
-            // Recency is exp(-decay_rate_per_ms * age_ms) in simulated time.
-            {"recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.1}}, "importance_in": 1.0, "importance_out": 1.0},
+            // Recency is 2 ** (-age_ms / half_life_ms). The default half-life is 3 simulated days.
+            {"recency_component_function": {"exponential_recency": {"half_life_ms": 259200000}}, "importance_in": 1.0, "importance_out": 1.0},
             {"relevance_component_function": {"profile_vector_n_content_embedding_cosine_relevance": {}}, "importance_in": 1.0, "importance_out": 1.0},
             {"engagement_component_function": {"global_like_count": {}}, "importance_in": 1.0, "importance_out": 1.0},
             {"engagement_component_function": {"global_repost_count": {}}, "importance_in": 1.0, "importance_out": 1.0},

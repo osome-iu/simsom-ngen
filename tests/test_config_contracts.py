@@ -97,18 +97,21 @@ class ConfigContractTests(unittest.TestCase):
             for component in recsys_components
             if "recency_component_function" in component
         )
-        self.assertEqual(recency, {"exponential_recency": {"decay_rate_per_ms": 0.1}})
+        self.assertEqual(recency, {"exponential_recency": {"half_life_ms": 1000 * 60 * 60 * 24 * 3}})
         self.assertFalse(
             any("recency_component_function" in component for component in behavior_components)
         )
 
-    def test_exponential_recency_requires_valid_rate(self):
-        """The decay rate is explicit for RecSys and user behavior."""
+    def test_exponential_recency_requires_positive_integer_half_life(self):
+        """The half-life is explicit for RecSys and user behavior."""
         for inputs, message in (
-            ({}, "missing required inputs: decay_rate_per_ms"),
-            ({"decay_rate_per_ms": -0.1}, "decay_rate_per_ms"),
-            ({"decay_rate_per_ms": float("nan")}, "finite"),
-            ({"decay_rate_per_ms": 0.1, "typo": 1}, "unknown inputs: typo"),
+            ({}, "missing required inputs: half_life_ms"),
+            ({"half_life_ms": 0}, "half_life_ms must be greater than 0"),
+            ({"half_life_ms": -1}, "half_life_ms must be greater than 0"),
+            ({"half_life_ms": 1.5}, "half_life_ms must be an integer"),
+            ({"half_life_ms": 2.0}, "half_life_ms must be an integer"),
+            ({"half_life_ms": True}, "half_life_ms must be numeric"),
+            ({"half_life_ms": 1, "typo": 1}, "unknown inputs: typo"),
         ):
             with self.subTest(inputs=inputs):
                 config = copy.deepcopy(CONFIG.config)
@@ -120,7 +123,7 @@ class ConfigContractTests(unittest.TestCase):
 
         config = copy.deepcopy(CONFIG.config)
         config["user_behavior"]["feed_weight_components"].append({
-            "recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.1}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 259_200_000}},
             "importance_in": 1.0,
             "importance_out": 1.0,
         })

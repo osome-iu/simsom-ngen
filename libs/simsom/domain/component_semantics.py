@@ -85,14 +85,14 @@ def exponential_recency_component(
     item: Any,
     now_ms: int | None,
     *,
-    decay_rate_per_ms: float,
+    half_life_ms: int,
 ) -> float:
-    """Decay a source event's recency by its age in simulator milliseconds.
+    """Halve a source event's recency every half_life_ms simulator milliseconds.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
     del user
-    rate = _non_negative_float(decay_rate_per_ms, "exponential_recency.decay_rate_per_ms")
+    _require_positive_int(half_life_ms, "exponential_recency.half_life_ms")
     if not isinstance(now_ms, int) or isinstance(now_ms, bool) or now_ms < 0:
         raise ValueError("now_ms must be a non-negative simulator timestamp for exponential recency")
     timestamp_ms = getattr(item, "source_timestamp", None)
@@ -101,7 +101,7 @@ def exponential_recency_component(
     if not isinstance(timestamp_ms, int) or isinstance(timestamp_ms, bool) or timestamp_ms < 0:
         raise ValueError("candidate source timestamp must be a non-negative simulator timestamp")
     age_ms = max(0, now_ms - timestamp_ms)
-    return math.exp(-rate * age_ms)
+    return 2.0 ** (-age_ms / half_life_ms)
 
 
 @component_function(
@@ -233,10 +233,7 @@ def resolve_component_function(selector: str, function_name: Any) -> ComponentFu
     registry = {name: spec.function for name, spec in COMPONENT_FUNCTIONS_BY_SELECTOR[selector].items()}
     name, function = resolve_one(function_name, registry, selector, runtime_count=3)
     if function.func is exponential_recency_component:
-        _non_negative_float(
-            function.keywords["decay_rate_per_ms"],
-            f"{selector}.{name}.decay_rate_per_ms",
-        )
+        _require_positive_int(function.keywords["half_life_ms"], f"{selector}.{name}.half_life_ms")
     return ComponentFunctionSpec(selector=selector, name=name, function=function)
 
 
@@ -278,6 +275,13 @@ def _non_negative_float(value: Any, name: str) -> float:
     if not math.isfinite(number) or number < 0.0:
         raise ValueError(f"{name} must be finite and greater than or equal to 0")
     return number
+
+
+def _require_positive_int(value: Any, name: str) -> None:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer")
+    if value <= 0:
+        raise ValueError(f"{name} must be greater than 0")
 
 
 def _unit_interval_float(value: Any, name: str) -> float:

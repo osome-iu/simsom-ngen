@@ -1291,7 +1291,7 @@ class AnalyticsBoundaryTests(unittest.TestCase):
         self.assertEqual(result.actions[0].parent_action_id, 42)
 
     def test_user_executor_uses_exponential_recency_when_configured(self):
-        """Target sampling uses the feed clock and configured decay rate."""
+        """Target sampling uses the feed clock and configured half-life."""
         feed = RankedFeed(
             items=[
                 FeedCandidate(action_id=41, creator_user_id=2, action_type="post", timestamp=0),
@@ -1306,19 +1306,19 @@ class AnalyticsBoundaryTests(unittest.TestCase):
             user_id=1, user_type="normal", planned_action_count=1,
             user_behavior={"p_actions": p_actions(like=1.0)},
         )
-        for decay_rate_per_ms, expected_target in ((0.0, 41), (1.0, 42)):
-            with self.subTest(decay_rate_per_ms=decay_rate_per_ms):
+        for half_life_ms, expected_target in ((100, 41), (10, 42)):
+            with self.subTest(half_life_ms=half_life_ms):
                 config = user_behavior_config()
                 config["feed_weight_components"] = [{
                     "recency_component_function": {
-                        "exponential_recency": {"decay_rate_per_ms": decay_rate_per_ms},
+                        "exponential_recency": {"half_life_ms": half_life_ms},
                     },
                     "importance_in": 1.0,
                     "importance_out": 1.0,
                 }]
                 executor = DefaultUserExecutor(config)
                 with patch("subcomponents.user_executor.random.expovariate", return_value=100.0):
-                    with patch("subcomponents.user_executor.random.random", return_value=0.5):
+                    with patch("subcomponents.user_executor.random.random", return_value=0.4):
                         result = executor.execute_session(user, feed)
                 self.assertEqual([action.parent_action_id for action in result.actions],
                                  [expected_target])
@@ -1485,7 +1485,7 @@ class RecSysCombinedRankingTests(unittest.TestCase):
 
     def test_recency_is_global_and_feed_limit_follows_ranking(self):
         builder = DefaultFeedBuilder(recsys_config(feed_size=2, components=[{
-            "recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.5}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
             "importance_in": 1.0, "importance_out": 1.0,
         }]))
         candidates = [
@@ -1500,12 +1500,12 @@ class RecSysCombinedRankingTests(unittest.TestCase):
         self.assertEqual([item.action_id for item in feed.items], [1, 2])
         self.assertEqual(feed.now_ms, 4)
 
-    def test_recency_rate_changes_ranking_after_one_simulated_millisecond(self):
-        """The configured rate scales elapsed milliseconds in the exponent."""
+    def test_recency_half_life_changes_ranking(self):
+        """A shorter half-life can favor a newer item with lower appeal."""
         components = [
             {"appeal_component_function": {"post_appeal": {}},
              "importance_in": 1.0, "importance_out": 1.0},
-            {"recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.1}},
+            {"recency_component_function": {"exponential_recency": {"half_life_ms": 10}},
              "importance_in": 1.0, "importance_out": 1.0},
         ]
         candidates = [
@@ -1520,7 +1520,7 @@ class RecSysCombinedRankingTests(unittest.TestCase):
             ).items],
             [1, 2],
         )
-        components[1]["recency_component_function"]["exponential_recency"]["decay_rate_per_ms"] = 1.0
+        components[1]["recency_component_function"]["exponential_recency"]["half_life_ms"] = 1
         builder = DefaultFeedBuilder(recsys_config(components=components))
         self.assertEqual(
             [item.action_id for item in builder.build_feed(
@@ -1531,7 +1531,7 @@ class RecSysCombinedRankingTests(unittest.TestCase):
 
     def test_exponential_recency_requires_current_simulator_time(self):
         builder = DefaultFeedBuilder(recsys_config(components=[{
-            "recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.5}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
             "importance_in": 1.0, "importance_out": 1.0,
         }]))
         with self.assertRaisesRegex(ValueError, "now_ms"):
@@ -1543,7 +1543,7 @@ class RecSysCombinedRankingTests(unittest.TestCase):
     def test_recency_keeps_aging_when_no_new_posts_arrive(self):
         """The same source event decays as the database clock advances."""
         builder = DefaultFeedBuilder(recsys_config(components=[{
-            "recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.5}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
             "importance_in": 1.0, "importance_out": 1.0,
         }]))
         candidate = feed_candidate(
@@ -1555,16 +1555,14 @@ class RecSysCombinedRankingTests(unittest.TestCase):
         self.assertEqual(builder._candidate_weight(user, candidate, 10), 1.0)
         self.assertAlmostEqual(
             builder._candidate_weight(user, candidate, 11),
-            math.exp(-0.5),
+            math.sqrt(0.5),
         )
-        self.assertAlmostEqual(
-            builder._candidate_weight(user, candidate, 13),
-            math.exp(-1.5),
-        )
+        self.assertEqual(builder._candidate_weight(user, candidate, 12), 0.5)
+        self.assertEqual(builder._candidate_weight(user, candidate, 14), 0.25)
 
     def test_duplicate_parent_prefers_in_network_then_latest_surviving_source(self):
         builder = DefaultFeedBuilder(recsys_config(feed_size=2, components=[{
-            "recency_component_function": {"exponential_recency": {"decay_rate_per_ms": 0.5}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
             "importance_in": 1.0, "importance_out": 1.0,
         }]))
         candidates = [

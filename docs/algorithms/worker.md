@@ -126,7 +126,7 @@ key alone no longer satisfies the required configuration.
   over all out-of-network events for the same parent. Then deduplicate each
   surviving set by parent ID, keeping its largest source action ID.
 - `exponential_recency` scores each surviving source event as
-  `exp(-decay_rate_per_ms * age_ms)`, where
+  `2 ** (-age_ms / half_life_ms)`, where
   `age_ms = max(0, clock_now_ms - source_timestamp_ms)` is the event's age in
   simulated milliseconds.
   RecSys and user target sampling share the batch clock value when they use

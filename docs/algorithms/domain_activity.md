@@ -207,8 +207,8 @@ key. No empirical calibration is involved.
   To apply recency to target sampling, add it to the user-behavior list.
 - Current supported components are:
   - `appeal_component_function = {"post_appeal": {}}`;
-  - `recency_component_function = {"exponential_recency": {"decay_rate_per_ms": 0.1}}`,
-    with a required finite, non-negative rate per simulated millisecond;
+  - `recency_component_function = {"exponential_recency": {"half_life_ms": 259200000}}`
+    takes a positive integer half-life in simulated milliseconds.
   - `relevance_component_function = {"profile_vector_n_content_embedding_cosine_relevance": {}}`;
   - `engagement_component_function = {"global_like_count": {}}`;
   - `engagement_component_function = {"global_repost_count": {}}`;

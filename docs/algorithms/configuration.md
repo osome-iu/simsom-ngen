@@ -133,13 +133,12 @@ provide active users.
   controls, not empirically calibrated population parameters.
 - [Analytics output functions](analytics.md#configurable-outputs) accept named
   input objects for any custom keyword-only parameters. Empty groups are valid.
-- `exponential_recency` requires a finite, non-negative `decay_rate_per_ms`
-  in either `recsys.feed_weight_components` or
-  `user_behavior.feed_weight_components`. The RecSys default is `0.1`. The
-  configured rate multiplies elapsed simulated milliseconds in the exponent.
-  A rate of `0` gives every candidate a recency score of `1`. The default
-  rate and importance weights are uncalibrated model choices. See
-  [the scoring contract](domain_activity.md#weight-components).
+- `exponential_recency` requires `half_life_ms` to be a positive integer in either
+  `recsys.feed_weight_components` or `user_behavior.feed_weight_components`.
+  The recency score halves every `half_life_ms` simulated milliseconds.
+  The RecSys default is `259200000` milliseconds, or three simulated days.
+  The default half-life and importance weights are uncalibrated model choices.
+  See [the scoring contract](domain_activity.md#weight-components).
 
 ## Documentation And Provenance
 

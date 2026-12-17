@@ -481,12 +481,11 @@ Controller                 Workers              Policy              Analytics
 - Weight controls ranking across both sources. The default RecSys recency
   component is `exponential_recency`, with
   `age_ms = max(0, clock_now_ms - source_timestamp_ms)` and
-  `score = exp(-decay_rate_per_ms * age_ms)`. Both timestamps are logical
-  simulator milliseconds. The default rate is `0.1` per simulated millisecond.
-  Recency uses the surviving source event's timestamp, including the repost
-  event for a repost.
-  Scores lie in `[0, 1]`. With a positive rate, the score falls as the event
-  ages. A zero rate keeps it at `1`.
+  `score = 2 ** (-age_ms / half_life_ms)`. Both timestamps are logical
+  simulator milliseconds. The default half-life is `259200000` milliseconds,
+  or three simulated days. The score starts at `1` and halves for each
+  additional half-life. Recency uses the surviving source event's timestamp,
+  including the repost event for a repost.
 - In-network representations take precedence for a duplicate displayed action;
   within the surviving source, use the latest source event. Each displayed
   action appears at most once before scoring and feed truncation.
