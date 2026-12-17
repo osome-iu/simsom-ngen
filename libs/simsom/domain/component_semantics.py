@@ -18,7 +18,7 @@ RECENCY_COMPONENT_SELECTOR = "recency_component_function"
 ENGAGEMENT_COMPONENT_SELECTOR = "engagement_component_function"
 RELEVANCE_COMPONENT_SELECTOR = "relevance_component_function"
 
-ComponentValueFunction = Callable[[Any, Any, float], float]
+ComponentValueFunction = Callable[[Any, Any, int | None], float]
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,8 @@ def component_function(
     """
     Attach a config selector label to a scoring component implementation.
 
+    The third argument is the batch's simulator tick in milliseconds. The
+    built-in recency component requires it.
     Declare tunable inputs as keyword-only parameters supplied by configuration.
     See docs/algorithms/configuration.md#function-inputs.
     """
@@ -59,13 +61,13 @@ def component_function(
 def post_appeal_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
 ) -> float:
     """Return a bounded score from an item's post appeal property.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del user, recency_score
+    del user, now_ms
     properties = _other_properties(item)
     if APPEAL_PROPERTY_KEY not in properties:
         raise ValueError(
@@ -77,18 +79,29 @@ def post_appeal_component(
     )
 
 
-@component_function(RECENCY_COMPONENT_SELECTOR, "inverse_rank_recency")
-def inverse_rank_recency_component(
+@component_function(RECENCY_COMPONENT_SELECTOR, "exponential_recency")
+def exponential_recency_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
+    *,
+    half_life_ms: int,
 ) -> float:
-    """Return the caller-provided inverse-rank recency score.
+    """Halve a source event's recency every half_life_ms simulator milliseconds.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del user, item
-    return recency_score
+    del user
+    _require_positive_int(half_life_ms, "exponential_recency.half_life_ms")
+    if not isinstance(now_ms, int) or isinstance(now_ms, bool) or now_ms < 0:
+        raise ValueError("now_ms must be a non-negative simulator timestamp for exponential recency")
+    timestamp_ms = getattr(item, "source_timestamp", None)
+    if timestamp_ms is None:
+        timestamp_ms = getattr(item, "timestamp", None)
+    if not isinstance(timestamp_ms, int) or isinstance(timestamp_ms, bool) or timestamp_ms < 0:
+        raise ValueError("candidate source timestamp must be a non-negative simulator timestamp")
+    age_ms = max(0, now_ms - timestamp_ms)
+    return 2.0 ** (-age_ms / half_life_ms)
 
 
 @component_function(
@@ -98,13 +111,13 @@ def inverse_rank_recency_component(
 def global_like_count_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
 ) -> float:
     """Return a bounded global like engagement score for an item.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del user, recency_score
+    del user, now_ms
     return _engagement_property_score(item, "engagement_like")
 
 
@@ -115,13 +128,13 @@ def global_like_count_component(
 def global_repost_count_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
 ) -> float:
     """Return a bounded global repost engagement score for an item.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del user, recency_score
+    del user, now_ms
     return _engagement_property_score(item, "engagement_repost")
 
 
@@ -132,13 +145,13 @@ def global_repost_count_component(
 def global_reply_count_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
 ) -> float:
     """Return a bounded global reply engagement score for an item.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del user, recency_score
+    del user, now_ms
     return _engagement_property_score(item, "engagement_reply")
 
 
@@ -149,13 +162,13 @@ def global_reply_count_component(
 def global_quote_count_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
 ) -> float:
     """Return a bounded global quote engagement score for an item.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del user, recency_score
+    del user, now_ms
     return _engagement_property_score(item, "engagement_quote")
 
 
@@ -166,13 +179,13 @@ def global_quote_count_component(
 def profile_vector_n_content_embedding_cosine_relevance_component(
     user: Any,
     item: Any,
-    recency_score: float,
+    now_ms: int | None,
 ) -> float:
     """Return normalized cosine relevance between user profile and content.
 
     See docs/algorithms/domain_activity.md#weight-components.
     """
-    del recency_score
+    del now_ms
     profile_vector = _required_numeric_vector(user, "vector_profile", "user.vector_profile")
     content_embedding = _required_numeric_vector(
         item,
@@ -219,6 +232,8 @@ def resolve_component_function(selector: str, function_name: Any) -> ComponentFu
         raise ValueError(f"Unsupported component selector: {selector}")
     registry = {name: spec.function for name, spec in COMPONENT_FUNCTIONS_BY_SELECTOR[selector].items()}
     name, function = resolve_one(function_name, registry, selector, runtime_count=3)
+    if function.func is exponential_recency_component:
+        _require_positive_int(function.keywords["half_life_ms"], f"{selector}.{name}.half_life_ms")
     return ComponentFunctionSpec(selector=selector, name=name, function=function)
 
 
@@ -260,6 +275,13 @@ def _non_negative_float(value: Any, name: str) -> float:
     if not math.isfinite(number) or number < 0.0:
         raise ValueError(f"{name} must be finite and greater than or equal to 0")
     return number
+
+
+def _require_positive_int(value: Any, name: str) -> None:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer")
+    if value <= 0:
+        raise ValueError(f"{name} must be greater than 0")
 
 
 def _unit_interval_float(value: Any, name: str) -> float:

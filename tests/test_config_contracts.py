@@ -89,15 +89,45 @@ class ConfigContractTests(unittest.TestCase):
             _validate_required_config(config)
 
     def test_default_recency_applies_only_to_recsys(self):
-        """RecSys ranks by recency while user behavior omits it by default."""
+        """RecSys configures exponential age decay; user behavior omits it."""
         recsys_components = CONFIG.config["recsys"]["feed_weight_components"]
         behavior_components = CONFIG.config["user_behavior"]["feed_weight_components"]
-        self.assertTrue(
-            any("recency_component_function" in component for component in recsys_components)
+        recency = next(
+            component["recency_component_function"]
+            for component in recsys_components
+            if "recency_component_function" in component
         )
+        self.assertEqual(recency, {"exponential_recency": {"half_life_ms": 1000 * 60 * 60 * 24 * 3}})
         self.assertFalse(
             any("recency_component_function" in component for component in behavior_components)
         )
+
+    def test_exponential_recency_requires_positive_integer_half_life(self):
+        """The half-life is explicit for RecSys and user behavior."""
+        for inputs, message in (
+            ({}, "missing required inputs: half_life_ms"),
+            ({"half_life_ms": 0}, "half_life_ms must be greater than 0"),
+            ({"half_life_ms": -1}, "half_life_ms must be greater than 0"),
+            ({"half_life_ms": 1.5}, "half_life_ms must be an integer"),
+            ({"half_life_ms": 2.0}, "half_life_ms must be an integer"),
+            ({"half_life_ms": True}, "half_life_ms must be numeric"),
+            ({"half_life_ms": 1, "typo": 1}, "unknown inputs: typo"),
+        ):
+            with self.subTest(inputs=inputs):
+                config = copy.deepcopy(CONFIG.config)
+                self._component(config, "recsys", "recency_component_function")[
+                    "recency_component_function"
+                ] = {"exponential_recency": inputs}
+                with self.assertRaisesRegex(ValueError, message):
+                    _validate_required_config(config)
+
+        config = copy.deepcopy(CONFIG.config)
+        config["user_behavior"]["feed_weight_components"].append({
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 259_200_000}},
+            "importance_in": 1.0,
+            "importance_out": 1.0,
+        })
+        _validate_required_config(config)
 
     def test_missing_nested_config_field_raises(self):
         """Missing config fields should fail before runtime use."""

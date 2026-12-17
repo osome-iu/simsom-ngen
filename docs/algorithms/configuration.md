@@ -42,10 +42,12 @@ are rejected. Migrate `"no_edges"` to `{"no_edges": {}}`, and a group such as
 `user_quality_distribution` already identifies a fixed algorithm and retains
 its flat `{ "w": ..., "lambda_slope": ... }` input object. Scoring components
 retain their existing selector and explicit `importance_in` / `importance_out`
-fields. Their shipped algorithms use empty input objects, for example
-`"appeal_component_function": {"post_appeal": {}}`. A custom
-component uses the same named input object in its selector field, for example
+fields. Components with no tunable inputs use an empty input object, as in
+`"appeal_component_function": {"post_appeal": {}}`. A parameterized component
+uses the same named input object in its selector field, as in
 `"appeal_component_function": {"custom_appeal": {"scale": 0.5}}`.
+During a worker batch, a scoring component receives the viewer, feed candidate,
+and batch clock tick in simulator milliseconds as its three positional arguments.
 
 ## Validation
 
@@ -130,9 +132,12 @@ provide active users.
   controls, not empirically calibrated population parameters.
 - [Analytics output functions](analytics.md#configurable-outputs) accept named
   input objects for any custom keyword-only parameters. Empty groups are valid.
-- The [scoring contract](domain_activity.md#weight-components) retains explicit
-  importance weights. The shipped importance presets and inverse-rank recency
-  are model choices with no empirical weight calibration recorded here.
+- `exponential_recency` requires `half_life_ms` to be a positive integer in either
+  `recsys.feed_weight_components` or `user_behavior.feed_weight_components`.
+  The recency score halves every `half_life_ms` simulated milliseconds.
+  The RecSys default is `259200000` milliseconds, or three simulated days.
+  The default half-life and importance weights are uncalibrated model choices.
+  See [the scoring contract](domain_activity.md#weight-components).
 
 ## Documentation And Provenance
 
@@ -152,5 +157,5 @@ Looked at the X algo and decided to combine eligible in/out-network candidates b
 source. The resulting scores determine the feed order and source mixture.
 Inventory size factors limit retrieval before moderation.
 See [the RecSys algorithm](simulation.md#recommendation-system-recsys-model)
-for deduplication, global recency and truncation. These scoring controls are
-model choices with no empirical calibration asserted.
+for deduplication, timestamp-based recency and truncation. These scoring
+controls are model choices with no empirical calibration asserted.

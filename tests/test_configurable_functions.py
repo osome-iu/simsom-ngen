@@ -222,7 +222,7 @@ class ConfigurableFunctionTests(unittest.TestCase):
         user = recsys.UserProfile(user_id=1, user_type='normal', vector_profile=[1.0])
         item = recsys.FeedCandidate(action_id=1, creator_user_id=2, action_type='post', content_embedding=[1.0],
             other_properties={'appeal': 0.25, **{'engagement_' + action: 2 for action in ('like', 'repost', 'reply', 'quote')}})
-        expected = {'post_appeal': 0.25, 'inverse_rank_recency': 0.5,
+        expected = {'post_appeal': 0.25,
                     'profile_vector_n_content_embedding_cosine_relevance': 1.0,
                     **{'global_' + action + '_count': 2 / 3 for action in ('like', 'repost', 'reply', 'quote')}}
         visited = set()
@@ -231,22 +231,38 @@ class ConfigurableFunctionTests(unittest.TestCase):
                 if spec.function.__module__ != 'domain.component_semantics':
                     continue
                 visited.add(name)
+                if name == 'exponential_recency':
+                    continue
                 for selected in ({name: {}}, SimpleNamespace(**{name: SimpleNamespace()})):
                     entry = {selector: selected, 'importance_in': 0.3, 'importance_out': 0.9}
                     parsers = (recsys._parse_weight_components, user_executor._parse_weight_components)
                     for parser in parsers:
                         components = parser([entry], 'components')
-                        self.assertAlmostEqual(components[0]['function'](user, item, 0.5), expected[name])
+                        self.assertAlmostEqual(components[0]['function'](user, item, 0), expected[name])
                     with self.assertRaisesRegex(ValueError, 'unknown inputs'):
                         resolve_component_function(selector, {name: {'hidden_input': 1}})
                 for selected in (name, [name]):
                     with self.assertRaisesRegex(ValueError, 'object mapping function names to inputs'):
                         resolve_component_function(selector, selected)
-        self.assertEqual(visited, set(expected))
+        self.assertEqual(visited, set(expected) | {'exponential_recency'})
+
+    def test_exponential_recency_uses_configured_half_life(self):
+        user = recsys.UserProfile(user_id=1, user_type='normal')
+        item = recsys.FeedCandidate(action_id=1, creator_user_id=2, action_type='post', timestamp=10)
+        selector = 'recency_component_function'
+        for selection in (
+            {'exponential_recency': {'half_life_ms': 2}},
+            SimpleNamespace(exponential_recency=SimpleNamespace(half_life_ms=2)),
+        ):
+            entry = {selector: selection, 'importance_in': 1.0, 'importance_out': 1.0}
+            for parser in (recsys._parse_weight_components, user_executor._parse_weight_components):
+                with self.subTest(selection=selection, consumer=parser.__module__):
+                    component = parser([entry], 'components')[0]
+                    self.assertEqual(component['function'](user, item, 12), 0.5)
 
     def test_parameterized_extensions_use_the_same_design_in_every_consumer(self):
         # String annotations deliberately exercise modules using future annotations.
-        def component(user, item, recency, *, score: float = 0.4):
+        def component(user, item, now_ms, *, score: float = 0.4):
             return score
         def embedding(profile, *, scale: float):
             return [scale * value for value in profile]

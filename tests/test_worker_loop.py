@@ -50,6 +50,7 @@ class FakeWorkerDatabase:
         self.claim_calls = []
         self.out_inventory_calls = []
         self.in_inventory_calls = []
+        self.clock_calls = 0
         self.view_records = []
         self.written_actions = []
 
@@ -88,6 +89,11 @@ class FakeWorkerDatabase:
         """Return one batch-level global inventory."""
         self.out_inventory_calls.append(limit)
         return []
+
+    def fetch_current_simulator_time_ms(self):
+        """Return the shared simulator tick used for this batch's feeds."""
+        self.clock_calls += 1
+        return 2 * 3_600_000
 
     def fetch_in_network_feed_inventory(self, claimed_sessions, *, limit):
         """Return one shared in-network inventory for the batch."""
@@ -138,16 +144,16 @@ class FakeFeedBuilder:
         """Initialize call logs for feed-builder assertions."""
         self.calls = []
 
-    def build_feed(self, user, candidates):
+    def build_feed(self, user, candidates, *, now_ms=None):
         """Return candidates unchanged inside RankedFeed."""
-        self.calls.append((user, candidates))
+        self.calls.append((user, candidates, now_ms))
         return RankedFeed(items=candidates)
 
 
 class InvalidFeedBuilder:
     """Feed builder fake that returns the wrong output type."""
 
-    def build_feed(self, user, candidates):
+    def build_feed(self, user, candidates, *, now_ms=None):
         """Return an invalid feed so output validation can fail."""
         return object()
 
@@ -198,10 +204,8 @@ class WorkerLoopTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "at least one action"):
                     fixed_actions_per_active_session(feed_size, ratio)
 
-    def test_reposts_preserve_viewers_before_deduplication_and_recency(self):
+    def test_reposts_preserve_viewers_before_deduplication(self):
         from domain.action_semantics import action_source_id
-        from subcomponents.recsys import DefaultFeedBuilder
-        from subcomponents.user_executor import _recency_scores
 
         def repost(source_id, creator):
             return ActionRow(
@@ -238,10 +242,6 @@ class WorkerLoopTests(unittest.TestCase):
                 self.assertEqual(parent.source_action_id, expected_id)
                 self.assertEqual(parent.network_source, expected_network)
                 self.assertEqual(parent.source_creator_user_id, {1: 4, 2: 3, 3: 5}[viewer])
-                expected_order = [1, 25] if expected_id > 25 else [25, 1]
-                self.assertEqual([c.action_id for c in DefaultFeedBuilder._newest_first(candidates)], expected_order)
-                self.assertEqual(_recency_scores(candidates)[expected_order[0]], 1.0)
-                self.assertEqual(_recency_scores(candidates)[expected_order[1]], 0.5)
 
     def test_total_inventory_limit_uses_composition_inputs(self):
         """The multiplier determines the total pool before allocation."""
@@ -311,10 +311,13 @@ class WorkerLoopTests(unittest.TestCase):
         self.assertEqual(database.claim_calls, [(2, 0.25, 1)])
         self.assertEqual(database.out_inventory_calls, [7])
         self.assertEqual(database.in_inventory_calls, [([1], 5)])
+        self.assertEqual(database.clock_calls, 1)
         self.assertEqual(len(feed_builder.calls), 1)
         self.assertEqual(feed_builder.calls[0][1][0].network_source, IN_NETWORK)
+        self.assertEqual(feed_builder.calls[0][2], 2 * 3_600_000)
         self.assertEqual(len(user_executor.calls), 1)
         user = user_executor.calls[0][0]
+        self.assertEqual(user_executor.calls[0][1].now_ms, 2 * 3_600_000)
         self.assertEqual(user.planned_action_count, 1)
         self.assertFalse(hasattr(user, "lurker"))
         self.assertEqual(user.user_behavior, {"p_actions": {"post": 1.0}})
@@ -363,6 +366,7 @@ class WorkerLoopTests(unittest.TestCase):
                         user_executor=FakeUserExecutor(),
                     )
                 self.assertEqual(len(database.claim_calls), 1)
+                self.assertEqual(database.clock_calls, int(sessions is None))
                 if expected_sleep is None:
                     sleep.assert_not_called()
                 else:
@@ -553,6 +557,8 @@ class WorkerLoopTests(unittest.TestCase):
         )
 
         self.assertEqual(database.out_inventory_calls, [7])
+        self.assertEqual(database.clock_calls, 1)
+        self.assertEqual([call[2] for call in feed_builder.calls], [2 * 3_600_000] * 2)
         self.assertEqual(
             database.in_inventory_calls,
             [([1, 2], 5)],

@@ -132,12 +132,17 @@ Every feed-weight component has a non-negative `importance_in` and
 | Selector | Possible function names |
 |---|---|
 | `appeal_component_function` | `post_appeal` |
-| `recency_component_function` | `inverse_rank_recency` |
+| `recency_component_function` | `exponential_recency` |
 | `relevance_component_function` | `profile_vector_n_content_embedding_cosine_relevance` |
 | `engagement_component_function` | `global_like_count`, `global_repost_count`, `global_reply_count`, `global_quote_count` |
 
-The default recommendation list uses all seven functions with both weights set
-to 1.0.
+The default recommendation list has seven components. Six have both weights
+set to `1.0`. The appeal component has both weights set to `0.0`.
+`exponential_recency` requires `half_life_ms` to be a positive integer. RecSys
+defaults to `259200000` milliseconds, or three simulated days. The score halves
+each time the source event ages by one half-life, using the clock tick read
+once for the batch. For a repost, the repost row supplies the timestamp and its
+parent supplies the displayed content. See the [recency formula](../docs/algorithms/simulation.md#recommendation-system-recsys-model).
 
 #### User action behavior
 
@@ -145,6 +150,10 @@ to 1.0.
 |---|---|---|
 | `user_behavior.content_embedding_generation_function` | `dummy_content_embedding` | `dummy_content_embedding` |
 | `user_behavior.feed_weight_components` | Non-empty component list using the same selectors, functions, and weights listed above | Appeal, relevance, and four engagement components; all weights 1.0 |
+
+To apply `exponential_recency` to target sampling, configure it in
+`user_behavior.feed_weight_components`. It uses the same batch clock and
+retained source event timestamp as RecSys.
 
 `user_behavior.p_actions` contains a `[mean, standard deviation]` pair for each
 supported action. Both numbers must be non-negative. These distributions are

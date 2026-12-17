@@ -9,6 +9,7 @@
 import sys
 import unittest
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -154,16 +155,16 @@ def test_quality_criterion(evaluator, metrics):
 
 
 @component_function(APPEAL_COMPONENT_SELECTOR, "unit_test_out_of_bounds")
-def unit_test_out_of_bounds_component(user, item, recency_score):
+def unit_test_out_of_bounds_component(user, item, now_ms):
     """Return an invalid score so tests can verify scoring-loop guards."""
-    del user, item, recency_score
+    del user, item, now_ms
     return 1.5
 
 
 @component_function(APPEAL_COMPONENT_SELECTOR, "unit_test_counted")
-def unit_test_counted_component(user, item, recency_score):
+def unit_test_counted_component(user, item, now_ms):
     """Return a valid score while recording whether evaluation occurred."""
-    del user, item, recency_score
+    del user, item, now_ms
     unit_test_counted_component.calls += 1
     return 1.0
 
@@ -172,9 +173,9 @@ unit_test_counted_component.calls = 0
 
 
 @component_function(APPEAL_COMPONENT_SELECTOR, "unit_test_out_network_only")
-def unit_test_out_network_only_component(user, item, recency_score):
+def unit_test_out_network_only_component(user, item, now_ms):
     """Fail if a source-filtered test component receives an in-network item."""
-    del user, recency_score
+    del user, now_ms
     if item.network_source != OUT_NETWORK:
         raise AssertionError("out-network component received an in-network item")
     unit_test_out_network_only_component.calls += 1
@@ -1289,6 +1290,39 @@ class AnalyticsBoundaryTests(unittest.TestCase):
         self.assertEqual(result.viewed_action_ids, [41, 42])
         self.assertEqual(result.actions[0].parent_action_id, 42)
 
+    def test_user_executor_uses_exponential_recency_when_configured(self):
+        """Target sampling uses the feed clock and configured half-life."""
+        feed = RankedFeed(
+            items=[
+                FeedCandidate(action_id=41, creator_user_id=2, action_type="post", timestamp=0),
+                FeedCandidate(
+                    action_id=42, creator_user_id=3, action_type="post",
+                    timestamp=10,
+                ),
+            ],
+            now_ms=10,
+        )
+        user = UserProfile(
+            user_id=1, user_type="normal", planned_action_count=1,
+            user_behavior={"p_actions": p_actions(like=1.0)},
+        )
+        for half_life_ms, expected_target in ((100, 41), (10, 42)):
+            with self.subTest(half_life_ms=half_life_ms):
+                config = user_behavior_config()
+                config["feed_weight_components"] = [{
+                    "recency_component_function": {
+                        "exponential_recency": {"half_life_ms": half_life_ms},
+                    },
+                    "importance_in": 1.0,
+                    "importance_out": 1.0,
+                }]
+                executor = DefaultUserExecutor(config)
+                with patch("subcomponents.user_executor.random.expovariate", return_value=100.0):
+                    with patch("subcomponents.user_executor.random.random", return_value=0.4):
+                        result = executor.execute_session(user, feed)
+                self.assertEqual([action.parent_action_id for action in result.actions],
+                                 [expected_target])
+
     def test_default_executor_rejects_out_of_bounds_component_value(self):
         """User-side target selection should enforce bounded component values."""
         executor = DefaultUserExecutor(
@@ -1451,38 +1485,109 @@ class RecSysCombinedRankingTests(unittest.TestCase):
 
     def test_recency_is_global_and_feed_limit_follows_ranking(self):
         builder = DefaultFeedBuilder(recsys_config(feed_size=2, components=[{
-            "recency_component_function": {"inverse_rank_recency": {}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
             "importance_in": 1.0, "importance_out": 1.0,
         }]))
         candidates = [
-            feed_candidate(1, IN_NETWORK, timestamp=100, appeal=1.0),
+            feed_candidate(1, IN_NETWORK, timestamp=3, appeal=1.0),
             feed_candidate(3, OUT_NETWORK, timestamp=1, appeal=1.0),
             feed_candidate(2, OUT_NETWORK, timestamp=2, appeal=1.0),
         ]
-        feed = builder.build_feed(UserProfile(user_id=1, user_type="normal"), candidates)
-        self.assertEqual([item.action_id for item in feed.items], [3, 2])
+        feed = builder.build_feed(
+            UserProfile(user_id=1, user_type="normal"), candidates,
+            now_ms=4,
+        )
+        self.assertEqual([item.action_id for item in feed.items], [1, 2])
+        self.assertEqual(feed.now_ms, 4)
+
+    def test_recency_half_life_changes_ranking(self):
+        """A shorter half-life can favor a newer item with lower appeal."""
+        components = [
+            {"appeal_component_function": {"post_appeal": {}},
+             "importance_in": 1.0, "importance_out": 1.0},
+            {"recency_component_function": {"exponential_recency": {"half_life_ms": 10}},
+             "importance_in": 1.0, "importance_out": 1.0},
+        ]
+        candidates = [
+            feed_candidate(1, IN_NETWORK, timestamp=1, appeal=0.9),
+            feed_candidate(2, OUT_NETWORK, timestamp=2, appeal=0.6),
+        ]
+        user = UserProfile(user_id=1, user_type="normal")
+        builder = DefaultFeedBuilder(recsys_config(components=components))
+        self.assertEqual(
+            [item.action_id for item in builder.build_feed(
+                user, candidates, now_ms=2,
+            ).items],
+            [1, 2],
+        )
+        components[1]["recency_component_function"]["exponential_recency"]["half_life_ms"] = 1
+        builder = DefaultFeedBuilder(recsys_config(components=components))
+        self.assertEqual(
+            [item.action_id for item in builder.build_feed(
+                user, candidates, now_ms=2,
+            ).items],
+            [2, 1],
+        )
+
+    def test_exponential_recency_requires_current_simulator_time(self):
+        builder = DefaultFeedBuilder(recsys_config(components=[{
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
+            "importance_in": 1.0, "importance_out": 1.0,
+        }]))
+        with self.assertRaisesRegex(ValueError, "now_ms"):
+            builder.build_feed(
+                UserProfile(user_id=1, user_type="normal"),
+                [feed_candidate(1, IN_NETWORK, timestamp=0, appeal=1.0)],
+            )
+
+    def test_recency_keeps_aging_when_no_new_posts_arrive(self):
+        """The same source event decays as the database clock advances."""
+        builder = DefaultFeedBuilder(recsys_config(components=[{
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
+            "importance_in": 1.0, "importance_out": 1.0,
+        }]))
+        candidate = feed_candidate(
+            1, IN_NETWORK, timestamp=10, appeal=1.0,
+        )
+        user = UserProfile(user_id=1, user_type="normal")
+
+        self.assertEqual(builder._candidate_weight(user, candidate, 9), 1.0)
+        self.assertEqual(builder._candidate_weight(user, candidate, 10), 1.0)
+        self.assertAlmostEqual(
+            builder._candidate_weight(user, candidate, 11),
+            math.sqrt(0.5),
+        )
+        self.assertEqual(builder._candidate_weight(user, candidate, 12), 0.5)
+        self.assertEqual(builder._candidate_weight(user, candidate, 14), 0.25)
 
     def test_duplicate_parent_prefers_in_network_then_latest_surviving_source(self):
         builder = DefaultFeedBuilder(recsys_config(feed_size=2, components=[{
-            "recency_component_function": {"inverse_rank_recency": {}},
+            "recency_component_function": {"exponential_recency": {"half_life_ms": 2}},
             "importance_in": 1.0, "importance_out": 1.0,
         }]))
         candidates = [
             FeedCandidate(action_id=1, creator_user_id=2, action_type="post",
-                          network_source=OUT_NETWORK, source_action_id=100),
+                          network_source=OUT_NETWORK, source_action_id=100,
+                          timestamp=4, source_timestamp=4),
             FeedCandidate(action_id=1, creator_user_id=2, action_type="post",
-                          network_source=IN_NETWORK, source_action_id=5),
+                          network_source=IN_NETWORK, source_action_id=5,
+                          timestamp=1, source_timestamp=1),
             FeedCandidate(action_id=1, creator_user_id=2, action_type="post",
-                          network_source=IN_NETWORK, source_action_id=7),
+                          network_source=IN_NETWORK, source_action_id=7,
+                          timestamp=0, source_timestamp=3),
             FeedCandidate(action_id=2, creator_user_id=3, action_type="post",
-                          network_source=OUT_NETWORK, source_action_id=8),
+                          network_source=OUT_NETWORK, source_action_id=8,
+                          timestamp=2),
         ]
         for ordered in (candidates, list(reversed(candidates))):
             with self.subTest(reversed=ordered is not candidates):
-                feed = builder.build_feed(UserProfile(user_id=1, user_type="normal"), ordered)
-                self.assertEqual([item.action_id for item in feed.items], [2, 1])
-                self.assertEqual(feed.items[1].network_source, IN_NETWORK)
-                self.assertEqual(feed.items[1].source_action_id, 7)
+                feed = builder.build_feed(
+                    UserProfile(user_id=1, user_type="normal"), ordered,
+                    now_ms=4,
+                )
+                self.assertEqual([item.action_id for item in feed.items], [1, 2])
+                self.assertEqual(feed.items[0].network_source, IN_NETWORK)
+                self.assertEqual(feed.items[0].source_action_id, 7)
 
     def test_combined_ranking_preserves_source_specific_importance(self):
         builder = DefaultFeedBuilder(recsys_config(feed_size=2, components=[{

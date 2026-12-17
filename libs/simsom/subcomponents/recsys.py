@@ -68,11 +68,20 @@ class FeedCandidate:
 
 @dataclass(frozen=True)
 class RankedFeed:
+    """Ordered candidates and the simulator tick used to score them."""
+
     items: list[FeedCandidate] = field(default_factory=list)
+    now_ms: int | None = None
 
 
 class FeedBuilder(Protocol):
-    def build_feed(self, user: UserProfile, candidates: list[FeedCandidate]) -> RankedFeed:
+    def build_feed(
+        self,
+        user: UserProfile,
+        candidates: list[FeedCandidate],
+        *,
+        now_ms: int | None = None,
+    ) -> RankedFeed:
         """Return an ordered feed for one user session.
 
         See docs/algorithms/worker.md#selection-and-feed-math.
@@ -102,7 +111,14 @@ class DefaultFeedBuilder:
                 if component["importance_out"] > 0.0
             ],
         }
-    def build_feed(self, user: UserProfile, candidates: list[FeedCandidate]) -> RankedFeed:
+
+    def build_feed(
+        self,
+        user: UserProfile,
+        candidates: list[FeedCandidate],
+        *,
+        now_ms: int | None = None,
+    ) -> RankedFeed:
         """Deduplicate combined inventories, rank once, then cap the feed.
 
         See docs/algorithms/worker.md#selection-and-feed-math.
@@ -121,16 +137,9 @@ class DefaultFeedBuilder:
             ):
                 unique[candidate.action_id] = candidate
         return RankedFeed(
-            items=self._ranked_candidates(user, list(unique.values()))[:self.feed_size]
+            items=self._ranked_candidates(user, list(unique.values()), now_ms)[:self.feed_size],
+            now_ms=now_ms,
         )
-
-    @staticmethod
-    def _newest_first(candidates: list[FeedCandidate]) -> list[FeedCandidate]:
-        """Order by the surviving source event, including a repost's own ID.
-
-        See docs/algorithms/worker.md#selection-and-feed-math.
-        """
-        return sorted(candidates, key=action_source_id, reverse=True)
 
     @staticmethod
     def _candidate_network_source(candidate: FeedCandidate) -> str:
@@ -145,6 +154,7 @@ class DefaultFeedBuilder:
         self,
         user: UserProfile,
         candidates: list[FeedCandidate],
+        now_ms: int | None,
     ) -> list[FeedCandidate]:
         """Return candidates ranked only by their component weight W(i).
 
@@ -152,13 +162,12 @@ class DefaultFeedBuilder:
         """
         if not candidates:
             return []
-        recency_scores = self._recency_scores(candidates)
         return sorted(
             candidates,
             key=lambda candidate: self._candidate_weight(
                 user,
                 candidate,
-                recency_scores,
+                now_ms,
             ),
             reverse=True,
         )
@@ -167,18 +176,13 @@ class DefaultFeedBuilder:
         self,
         user: UserProfile,
         candidate: FeedCandidate,
-        recency_scores: dict[int, float],
+        now_ms: int | None,
     ) -> float:
         """Multiply the active bounded component scores for one candidate."""
         weight = 1.0
         source = self._candidate_network_source(candidate)
-        recency_score = recency_scores[id(candidate)]
         for component in self.feed_weight_components_by_source[source]:
-            value = component["function"](
-                user,
-                candidate,
-                recency_score, # only used by inverse_rank_recency, here for consistency
-            )
+            value = component["function"](user, candidate, now_ms)
             bounded_value = _require_unit_interval_component_value(
                 value,
                 component["function_name"],
@@ -187,15 +191,6 @@ class DefaultFeedBuilder:
             importance = component[_importance_key_for_source(source)]
             weight *= bounded_value ** importance
         return max(weight, 0.0)
-
-    @classmethod
-    def _recency_scores(cls, candidates: list[FeedCandidate]) -> dict[int, float]:
-        """Return inverse-rank scores keyed by candidate identity."""
-        newest = cls._newest_first(candidates)
-        return {
-            id(candidate): 1.0 / rank
-            for rank, candidate in enumerate(newest, start=1)
-        }
 
 
 def _config_value(value: Any, key: str) -> Any:

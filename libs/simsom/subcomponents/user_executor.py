@@ -333,7 +333,9 @@ class DefaultUserExecutor:
                 continue
             if not seen_items:
                 continue
-            for target in self._sample_targets(user, seen_items, action_count):
+            for target in self._sample_targets(
+                user, seen_items, action_count, getattr(feed, "now_ms", None)
+            ):
                 actions.append(
                     _parented_action(
                         action_type=action_type,
@@ -383,13 +385,14 @@ class DefaultUserExecutor:
             for _ in range(planned_action_count)
         ]
 
-    def _sample_targets(self, user: Any, feed_items: list[Any], count: int) -> list[Any]:
+    def _sample_targets(
+        self, user: Any, feed_items: list[Any], count: int, now_ms: int | None
+    ) -> list[Any]:
         """Sample parent feed items using configured user-side feed weights."""
         if count <= 0 or not feed_items:
             return []
         pool = list(feed_items)
         selected = []
-        recency_scores = _recency_scores(pool)
         weights = [
             _target_weight(
                 user_item=item,
@@ -397,7 +400,7 @@ class DefaultUserExecutor:
                 components=self.feed_weight_components_by_source[
                     _network_source_for_item(item)
                 ],
-                recency_scores=recency_scores,
+                now_ms=now_ms,
             )
             for item in pool
         ]
@@ -532,19 +535,14 @@ def _target_weight(
     user_item: Any,
     user: Any,
     components: list[dict[str, Any]],
-    recency_scores: dict[int, float],
+    now_ms: int | None,
 ) -> float:
     """Multiply the active bounded component scores for one parent target."""
     if not components:
         return 1.0
     weight = 1.0
-    recency_score = recency_scores[user_item.action_id]
     for component in components:
-        value = component["function"](
-            user,
-            user_item,
-            recency_score,
-        )
+        value = component["function"](user, user_item, now_ms)
         bounded_value = _require_unit_interval_component_value(
             value,
             component["function_name"],
@@ -553,15 +551,6 @@ def _target_weight(
         importance = component[_importance_key_for_item(user_item)]
         weight *= bounded_value ** importance
     return max(weight, 0.0)
-
-
-def _recency_scores(items: list[Any]) -> dict[int, float]:
-    """Return inverse-rank scores using the surviving source event IDs."""
-    newest = sorted(items, key=action_source_id, reverse=True)
-    return {
-        item.action_id: 1.0 / rank
-        for rank, item in enumerate(newest, start=1)
-    }
 
 
 def _weighted_index(weights: list[float]) -> int:

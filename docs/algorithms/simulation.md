@@ -453,6 +453,8 @@ Controller                 Workers              Policy              Analytics
 - Out-of-network inventory is fetched once per worker cycle for the claimed
   batch.
 - In-network inventory is fetched once per worker cycle for the claimed batch.
+- The worker reads the current simulator clock once per batch. Feed ranking
+  and user target sampling use that same tick for any recency scores.
 - Likes are skipped when building inventories and are not feed candidates.
 - Reposts pull the reposted item into inventory, ranked by the repost event.
 - Actions with feed-exclusion interventions are ignored when building
@@ -475,8 +477,14 @@ Controller                 Workers              Policy              Analytics
   `recsys.engagement_action_lookback_population_multiplier * initialized_user_count`
   action rows.
 - Feed-excluded child actions do not contribute to engagement component counts.
-- Weight controls ranking across both sources. Recency is inverse rank over the
-  combined, deduplicated pool, ordered by surviving source action ID.
+- Weight controls ranking across both sources. The default RecSys recency
+  component is `exponential_recency`, with
+  `age_ms = max(0, clock_now_ms - source_timestamp_ms)` and
+  `score = 2 ** (-age_ms / half_life_ms)`. Both timestamps are logical
+  simulator milliseconds. The default half-life is `259200000` milliseconds,
+  or three simulated days. The score starts at `1` and halves for each
+  additional half-life. Recency uses the surviving source event's timestamp,
+  including the repost event for a repost.
 - In-network representations take precedence for a duplicate displayed action;
   within the surviving source, use the latest source event. Each displayed
   action appears at most once before scoring and feed truncation.
@@ -515,6 +523,9 @@ Controller                 Workers              Policy              Analytics
 - Calculate one weight for each viewed item using the configured component
   functions, then, for each action type with parented actions, sample that
   action type's targets without replacement using those fixed weights.
+- If `user_behavior.feed_weight_components` includes `exponential_recency`,
+  score each viewed item against the same batch tick and retained event
+  timestamp used for ranking the feed.
 - If an action type requests more parented actions than there are viewed items,
   the extra requests produce no action.
 - Different action types may target the same feed item.

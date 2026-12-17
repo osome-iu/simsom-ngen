@@ -13,6 +13,7 @@ database owns simulator timestamps, so workers do not assign clock values in
 Python.
 """
 
+from dataclasses import replace
 import math
 import time
 from typing import Any, TYPE_CHECKING
@@ -180,6 +181,8 @@ def run_worker_loop(
             in_network_inventory,
             BatchInNetworkInventory,
         )
+        now_ms = database.fetch_current_simulator_time_ms()
+        _require_non_negative_int("now_ms", now_ms)
 
         action_view_records: list[ActionViewRecord] = []
         action_records: list[ActionWriteRecord] = []
@@ -196,6 +199,7 @@ def run_worker_loop(
                 user=user,
                 candidates=to_feed_candidates(inventory_context, claimed_session),
                 feed_builder=feed_builder,
+                now_ms=now_ms,
             )
             session_result = execute_user(
                 user=user,
@@ -234,12 +238,17 @@ def build_feed(
     user: UserProfile,
     candidates: list[FeedCandidate],
     feed_builder: FeedBuilder,
+    *,
+    now_ms: int | None = None,
 ) -> RankedFeed:
     """Build a typed ranked feed from typed feed candidates."""
     _require_type("user", user, UserProfile)
     _require_list("candidates", candidates, FeedCandidate)
-    feed = feed_builder.build_feed(user, candidates)
+    feed = feed_builder.build_feed(user, candidates, now_ms=now_ms)
     _require_type("ranked feed", feed, RankedFeed)
+    # User target sampling shares the batch tick even with a custom builder.
+    if now_ms is not None and feed.now_ms != now_ms:
+        feed = replace(feed, now_ms=now_ms)
     return feed
 
 
