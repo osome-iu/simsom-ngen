@@ -84,9 +84,8 @@ configs using them must migrate to their named-function input objects.
 | Configuration location / function | Required inputs | Explanation and evidence |
 |---|---|---|
 | `edge_generation.within_type_networking_function.network_with_clustering_hubs_homophily` | None. Optional `k_out` and `network_randomness` default to 20 and 0.1. | [Clustering and homophily network model](controller.md#network_with_clustering_hubs_homophily), selected for both shipped user types. Populated types must have more than `k_out` users. |
-| `edge_generation.within_type_networking_function.random_walk` | `seed_size`, `avg_n_friend`, `probability_follow` | [Random-walk algorithm](controller.md#random_walk). The historical settings of 3, 3 and 0.5 are uncalibrated. |
 | `edge_generation.within_type_networking_function.density_uniform_sparse` | `density` | [Uniform network algorithm](controller.md#density_uniform_sparse). The historical 0.0003 preset is uncalibrated. |
-| `edge_generation.cross_type_networking_function.power_law_by_followers_sparse` | `density`, `power_law_exponent` | [Cross-type algorithm](controller.md#power_law_by_followers_sparse). The historical 0.0003 and 1.0 presets are uncalibrated. |
+| `edge_generation.cross_type_networking_function.preferential_attachment` | `density` | [Cross-type algorithm](controller.md#preferential_attachment). The historical 0.0003 preset is uncalibrated. |
 | Either network phase: `no_edges` | None | [No-edge algorithm](controller.md#no_edges); deterministic, no calibration needed. |
 | `activity_level_distribution.power_law_activity` | `power_law_exponent`, `minimum_activity_level`, `maximum_activity_level` | [Activity meaning](domain_activity.md#activity-level-meaning). Default min and max of 1 and 167 are calibrated from empirical data. |
 | `user_quality_distribution` | `w`, `lambda_slope` | [User generation](controller.md#user-generation-math); calibration steps/report: [quality parameters notebook](../../analyses/calibration/quality_params/empirical_parameters.ipynb)|

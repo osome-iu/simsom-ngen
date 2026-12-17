@@ -97,11 +97,10 @@ analytics.
 Synthetic network generation uses sparse, compact execution paths without
 changing the configured network models. Users and friend links are sent to
 PostgreSQL as bounded `COPY` streams; the controller does not retain complete
-user or edge-object lists. Random-walk adjacency, optional follower counts, and
-weighted-sampling state use fixed-width NumPy arrays and temporary memory maps
-when large. Fixed-degree models scale with user and edge counts;
-density-based models still scale with their inherently quadratic requested edge
-count. [`controller.md`](controller.md#friend-network-algorithms) specifies each
+user or edge-object lists. Follower counts and sampling weights use fixed-width
+NumPy arrays and temporary memory maps when large. At fixed density, the number
+of requested edges can grow quadratically with the population.
+[`controller.md`](controller.md#friend-network-algorithms) specifies each
 generator's exact target selection, edge-count formula, execution order,
 complexity, memory requirements, optimization effects, and randomness effects.
 

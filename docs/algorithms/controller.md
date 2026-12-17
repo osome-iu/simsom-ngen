@@ -277,10 +277,9 @@ k = min(C, floor(x) + Bernoulli(x - floor(x)))
 ```
 
 This is probabilistic rounding: it rounds up with probability equal to the
-fractional part of `x`. For `0 <= d <= 1`, `E[k] = C * d`. A wrapper may instead
-provide an integer `target_edge_count`, in which case `k` is that value capped
-at `C`. Every implemented sampler chooses targets without replacement, so one
-source cannot produce the same directed edge twice.
+fractional part of `x`. For `0 <= d <= 1`, `E[k] = C * d`. Every implemented
+sampler chooses targets without replacement, so one source cannot produce the
+same directed edge twice.
 
 ### `no_edges`
 
@@ -310,86 +309,14 @@ can still be quadratic: at `d = 0.0003`, one type with one million users has
 about 300 million expected edges, and one type with one billion users has about
 300 trillion expected edges.
 
-### `random_walk`
+### `preferential_attachment`
 
-This within-type function requires `seed_size`, `avg_n_friend`, and
-`probability_follow` in configuration. The shipped values are 3, 3, and 0.5;
-these are model choices with no empirical calibration recorded.
-`avg_n_friend` is the fixed number of links created by each post-seed user; it
-is not an average sampled at runtime. The configured seed size must be at least
-the link count. The implementation is based on the *Random Walk Model* in
-Section 5.5.3 of https://doi.org/10.1017/9781108653947.
-
-For a source type with `N_t` users, let `s = min(N_t, seed_size)`, `m` be
-`avg_n_friend`, and `p` be `probability_follow`. The helper performs these exact
-steps:
-
-1. If `N_t < 2`, emit no edges.
-2. Create a fully connected directed seed among local positions `0..s-1`.
-   Every ordered seed pair is emitted except self-pairs.
-3. For each later source position `i`, choose one first target uniformly from
-   the earlier positions `0..i-1`, emit that edge, and mark the target selected.
-4. Draw `h ~ Binomial(m - 1, p)`. This is the number of the remaining link
-   slots that attempt closure.
-5. Read the first target's stored outgoing targets. Keep only earlier users and
-   exclude any target already selected by the new source. Uniformly sample
-   `min(h, available_closure_targets)` of these targets without replacement.
-6. Fill every unfilled link slot by uniformly sampling distinct users from all
-   earlier positions, excluding targets already selected by this source.
-7. Emit the closure targets followed by the uniform fallback targets, and store
-   all `m` target positions as this source's outgoing adjacency row.
-
-The binomial draw is distributionally identical to performing `m - 1`
-independent Bernoulli closure decisions because only the number of successful
-decisions is used. A successful closure attempt that has no available neighbor
-also becomes a uniform fallback. In this implementation, "random walk" is a
-one-hop closure through the first target's outgoing neighbors; it does not
-traverse a variable-length, multi-hop path.
-
-The exact edge count is:
-
-```text
-0                                      when N_t < 2
-N_t * (N_t - 1)                        when 2 <= N_t <= seed_size
-seed_size * (seed_size - 1)
-  + (N_t - seed_size) * avg_n_friend   when N_t > seed_size
-```
-
-For the default configuration this is `3 * N_t - 3` when `N_t >= 3`: 2,999,997
-edges for one million users and 2,999,999,997 edges for one billion users.
-
-The adjacency matrix has shape
-`(N_t, max(avg_n_friend, s - 1))`. It stores one-based local target positions,
-using zero as the empty sentinel and the smallest unsigned integer width that
-can represent `N_t`. One type with one billion users therefore uses a
-three-column `uint32` matrix of about 12 GiB. Only one user type's random-walk
-matrix exists at a time. This is why one billion users is a design target
-rather than a promise that every network configuration will fit on every
-machine.
-
-With fixed configured parameters, runtime and output are `O(N_t)`. More generally,
-generation is `O(N_t * max(m, s))` and matrix memory is
-`N_t * max(m, s - 1) * index_width_bytes`. The matrix is memory-mapped to a
-temporary file above 256 MiB. This bounds Python heap use, but the file still
-requires disk space and its operating-system page cache may appear as resident
-memory under monitoring tools.
-
-### `power_law_by_followers_sparse`
-
-This cross-type function requires `density` and `power_law_exponent` in
-configuration. The historical presets 0.0003 and 1.0 have no empirical
-calibration recorded. For one source type, its candidate set is every
-initialized user outside that type, concatenated in configured type order. Let
-`F_j` be candidate `j`'s current incoming-follower count and `a` be the
-exponent. Its weight is:
-
-```text
-w_j = (F_j + 1) ** a
-```
-
-The `+1` gives users with no followers a positive selection probability. For
-each source user, the wrapper calculates `k` from the density target-count rule
-and draws `k` candidates sequentially without replacement. At each draw,
+This cross-type function requires `density` in configuration. The historical
+0.0003 preset has no empirical calibration recorded. Candidates are all users
+outside the source type, listed in configured type order. A candidate's weight
+`w_j` is its current follower count plus one, so users with no followers can
+still be selected. For each source user, the generator draws `k` distinct
+candidates using the density target-count rule. At each draw,
 candidate `j` has probability `w_j / sum(available weights)`. After the source's
 selected edges are emitted, their follower counts and weights are increased
 before the next source is sampled. Thus later source users preferentially
@@ -427,11 +354,9 @@ the same initial-state transaction as user loading.
 | Stream user and edge rows through `COPY` | Bounds Python row-object memory; avoids per-row insert round trips. | Row content and setup transaction semantics are unchanged. |
 | Build secondary indexes after initial `COPY` | Avoids maintaining those indexes for every loaded row. | Final indexes and query behavior are unchanged; constraints kept during load still validate rows. |
 | Run PostgreSQL `ANALYZE` before releasing runtime processes | Gives runtime queries current row-count and column-distribution estimates instead of waiting for autovacuum. | Adds a bounded setup scan and can improve query plans; simulator data and model probabilities are unchanged. |
-| Store random-walk local positions in a fixed-width matrix | Replaces Python adjacency sets and repeated user-ID prefix copies with contiguous 8/16/32/64-bit values. | Global IDs and target probabilities are unchanged after local positions are translated back. |
-| Draw the random-walk closure count with one binomial call | Moves `m - 1` equivalent Bernoulli trials into NumPy and reduces Python-loop work. | Preserves the closure-count distribution, but consumes random values differently. |
 | Use sparse index rejection sampling | Avoids constructing an `O(C)` candidate list when `k` is small. | Preserves uniform sampling without replacement, but may produce a different random realization. |
 | Switch to a dense sampling path when rejection would be inefficient | Avoids excessive rejected draws when most candidates are requested or blocked. | Preserves uniform sampling without replacement. |
-| Use a Fenwick tree for follower-weighted targets | Changes repeated `O(C)` normalization into `O(log C)` selection and update operations. | Preserves sequential weighted sampling without replacement. |
+| Use a Fenwick tree for preferential-attachment targets | Changes repeated `O(C)` normalization into `O(log C)` selection and update operations. | Preserves sequential weighted sampling without replacement. |
 | Allocate follower counts from decorator metadata | Removes an otherwise unnecessary `8 * N` bytes when no selected rule needs incoming degree. | No effect on rules that do not read follower counts. |
 | Use temporary memory maps above 256 MiB | Bounds Python heap allocation and permits arrays larger than available process heap. | Values are unchanged; disk I/O and page faults can make execution slower than RAM. |
 | Omit a global synthetic-edge set | Avoids memory proportional to all emitted edges. | Safe for current functions because phase target scopes do not overlap and every per-source sampler is distinct; the database primary key remains the final guard. |
@@ -445,17 +370,15 @@ guarantee.
 
 These optimizations do not change the configured graph model, but they do not
 make runs reproducible. Chunked type assignment, vectorized random draws,
-binomial closure counts, and index-based samplers consume randomness differently
+index-based samplers consume randomness differently
 from scalar or materialized implementations. They preserve the stated
 distributions and invariants, not the exact edge sequence for a previous seed
 or implementation. SimSoM currently uses process-global random generators
 without a distributed reproducibility contract.
 
 Large runs remain bounded by requested output and persistent storage. A
-fixed-degree random-walk network grows linearly. A fixed-density network grows
-quadratically. Memory mapping prevents one large array from exhausting Python's
-heap, but it does not eliminate temporary disk, database table, database index,
-load-time, or simulation-time costs.
+fixed-density network grows quadratically. Memory mapping limits Python heap use,
+while temporary disk, database storage, and processing costs still grow.
 
 ## Important Rules
 
