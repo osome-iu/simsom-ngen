@@ -391,7 +391,7 @@ Current default config:
 > [!TIP]
 > If you get system prompt asking incoming network connections permission for `python`, click `Allow`. This is essential for MPI to work properly.
 >
-> <img width="150" alt="Image" src="https://github.com/user-attachments/assets/3a0e9635-1cd7-4928-af43-22ee13c98991" />
+> ![Allow Python incoming Network for MPI to work](docs/python-incoming-network-connection.png)
 
 
 ### Verification
