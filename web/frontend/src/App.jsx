@@ -708,7 +708,7 @@ function AdvancedConfig({ config, defaults, defaultTypes, disabled, onClose, onC
       setUserTypeError("Activity levels must be positive, and the maximum must be at least the minimum.");
       return;
     }
-    const crossType = draft.edge_generation.cross_type_networking_function.power_law_by_followers_sparse;
+    const crossType = draft.edge_generation.cross_type_networking_function.preferential_attachment;
     if (crossType && (!Number.isFinite(crossType.density) || crossType.density < 0 || crossType.density > 1)) {
       setUserTypeError("Cross-type link density must be between 0 and 1.");
       return;
@@ -859,11 +859,11 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
   const activity = userType.activity_level_distribution.power_law_activity;
   const withinType = userType.edge_generation.within_type_networking_function.network_with_clustering_hubs_homophily;
   const crossType = userType.edge_generation.cross_type_networking_function;
-  const followerSettings = crossType.power_law_by_followers_sparse;
+  const attachmentSettings = crossType.preferential_attachment;
   const exponentInvalid = !Number.isFinite(activity.power_law_exponent) || activity.power_law_exponent <= -3 || activity.power_law_exponent >= -1;
   const qualityMix = userType.user_quality_distribution.w;
   const qualityMixInvalid = !Number.isFinite(qualityMix) || qualityMix < 0 || qualityMix > 1;
-  const crossTypeDensity = followerSettings?.density ?? 0;
+  const crossTypeDensity = attachmentSettings?.density ?? 0;
   const crossTypeDensityInvalid = !Number.isFinite(crossTypeDensity) || crossTypeDensity < 0 || crossTypeDensity > 1;
 
   function changeFriendCount(value) {
@@ -871,10 +871,10 @@ function UserTypeFields({ userType, normalDefaults, onChange, disabled }) {
   }
 
   function changeCrossTypeDensity(density) {
-    const settings = followerSettings
-      || normalDefaults.edge_generation.cross_type_networking_function.power_law_by_followers_sparse;
+    const settings = attachmentSettings
+      || normalDefaults.edge_generation.cross_type_networking_function.preferential_attachment;
     onChange(["edge_generation", "cross_type_networking_function"], {
-      power_law_by_followers_sparse: { ...settings, density },
+      preferential_attachment: { ...settings, density },
     });
   }
 

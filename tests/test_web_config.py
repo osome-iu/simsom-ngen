@@ -30,6 +30,10 @@ class WebConfigTests(unittest.TestCase):
 
     def test_editable_defaults_use_current_simulator_fields(self) -> None:
         self.assertEqual(set(self.defaults["setup_db"]["user_types"]), {"normal", "bad"})
+        self.assertEqual(
+            self.defaults["setup_db"]["user_types"]["normal"]["edge_generation"]["cross_type_networking_function"],
+            {"preferential_attachment": {"density": 0.0003}},
+        )
         for user in self.defaults["setup_db"]["user_types"].values():
             network = user["edge_generation"]["within_type_networking_function"]["network_with_clustering_hubs_homophily"]
             self.assertEqual(network, {"k_out": 20, "network_randomness": 0.1})
@@ -92,7 +96,7 @@ class WebConfigTests(unittest.TestCase):
             power_law_exponent=-2.85
         )
         bad["edge_generation"]["cross_type_networking_function"] = {
-            "power_law_by_followers_sparse": {"density": 0.002, "power_law_exponent": 1.5}
+            "preferential_attachment": {"density": 0.002}
         }
 
         config = build_run_config(overrides)
@@ -134,16 +138,17 @@ class WebConfigTests(unittest.TestCase):
         edges = normal["edge_generation"]["cross_type_networking_function"]
         for density in (-0.1, 1.1):
             with self.subTest(density=density):
-                edges["power_law_by_followers_sparse"]["density"] = density
+                edges["preferential_attachment"]["density"] = density
                 with self.assertRaisesRegex(ValueError, "cross-type link density"):
                     build_run_config(overrides)
         for density in (0, 1):
             with self.subTest(density=density):
-                edges["power_law_by_followers_sparse"]["density"] = density
-                build_run_config(overrides)
-        edges["power_law_by_followers_sparse"]["power_law_exponent"] = 0
-        with self.assertRaisesRegex(ValueError, "follower preference exponent"):
-            build_run_config(overrides)
+                edges["preferential_attachment"]["density"] = density
+                config = build_run_config(overrides)
+                self.assertEqual(
+                    config["setup_db"]["user_types"]["normal"]["edge_generation"]["cross_type_networking_function"],
+                    {"preferential_attachment": {"density": density}},
+                )
 
     def test_invalid_quality_mix_uses_form_label(self) -> None:
         overrides = deepcopy(self.defaults)

@@ -91,7 +91,7 @@ Every `setup_db.user_types.<type>` may contain:
 | `num_nodes` | Non-negative integer; total across all types must be greater than zero | Normal 10,000; bad 0 |
 | `lurker_ratio` | Number satisfying 0 ≤ value < 1 | 0.169 |
 | `edge_generation.within_type_networking_function` | Registered within-type function | `density_uniform_sparse` or `no_edges`; default `density_uniform_sparse` |
-| `edge_generation.cross_type_networking_function` | Registered cross-type function | `preferential_attachment` or `no_edges`; normal defaults to preferential attachment, bad to no edges |
+| `edge_generation.cross_type_networking_function` | Registered cross-type function and its inputs | Normal: `preferential_attachment` with `density: 0.0003`; bad: `no_edges` |
 | `activity_level_distribution.activity_level_distribution_function` | Registered activity function | `power_law_activity_uncalibrated` |
 | `user_quality_distribution.w` | Number from 0 through 1 | Normal 0.85; bad 0.15 |
 | `user_quality_distribution.lambda_slope` | Number greater than zero | 0.119 |

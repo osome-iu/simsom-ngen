@@ -177,6 +177,10 @@ them over the canonical default config, writes a temporary config for that run,
 and removes it when the simulator exits. Database connection and executable
 settings are intentionally not editable from the browser.
 
+Cross-type links use the simulator's `preferential_attachment` function and
+the configured density; the Normal type defaults to `0.0003`. The API accepts
+`no_edges` for types that should not create cross-type links.
+
 ## Exporting results
 
 After the first analytics snapshot, choose **Export results** above the
