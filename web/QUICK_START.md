@@ -16,7 +16,7 @@ If Docker Desktop is already installed, skip steps 1 and 2 below and continue wi
 
    On Windows, Docker may ask you to enable or update WSL 2 and restart. See the Windows installation link above if you need help with those steps.
 
-3. Open **Docker Desktop** and wait until it says the engine is running. Signing in to Docker Desktop is not required. Keep Docker Desktop open while using SimSoM.
+3. Open **Docker Desktop** and wait until it says the engine is running. Keep Docker Desktop open while using SimSoM.
 
 ## 2. Download SimSoM NGen
 
