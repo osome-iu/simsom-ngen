@@ -338,6 +338,7 @@ def _set_path(target: dict[str, Any], path: tuple[str, ...], value: Any) -> None
 
 
 def _validate_editable_config(config: dict[str, Any]) -> None:
+    """Validate dashboard edits against the simulator's editable network config."""
     user_types = config["setup_db"]["user_types"]
     if not isinstance(user_types, dict) or not user_types:
         raise ValueError("At least one user type must be configured")
@@ -375,14 +376,6 @@ def _validate_editable_config(config: dict[str, Any]) -> None:
 
         edges = user.get("edge_generation")
         within_type = edges.get("within_type_networking_function") if isinstance(edges, dict) else None
-        random_walk = within_type.get("random_walk") if isinstance(within_type, dict) else None
-        if random_walk is not None:
-            if not isinstance(random_walk, dict):
-                raise ValueError(f"{user_type} random walk settings must be an object")
-            friends = _integer(random_walk.get("avg_n_friend"), f"{user_type} average number of friends", minimum=1)
-            seed_size = _integer(random_walk.get("seed_size"), f"{user_type} network seed size", minimum=1)
-            if seed_size < friends:
-                raise ValueError(f"{user_type} network seed size must be at least the average number of friends")
         homophily = within_type.get("network_with_clustering_hubs_homophily") if isinstance(within_type, dict) else None
         if homophily is not None:
             if not isinstance(homophily, dict):
@@ -395,11 +388,10 @@ def _validate_editable_config(config: dict[str, Any]) -> None:
         if not isinstance(cross_type, dict) or len(cross_type) != 1:
             raise ValueError(f"{user_type} cross-type networking must select one function")
         function, inputs = next(iter(cross_type.items()))
-        if function not in ("no_edges", "power_law_by_followers_sparse") or not isinstance(inputs, dict):
+        if function not in ("no_edges", "preferential_attachment") or not isinstance(inputs, dict):
             raise ValueError(f"{user_type} cross-type networking function is not supported")
-        if function == "power_law_by_followers_sparse":
+        if function == "preferential_attachment":
             _number(inputs.get("density"), f"{user_type} cross-type link density", minimum=0, maximum=1)
-            _number(inputs.get("power_law_exponent"), f"{user_type} follower preference exponent", minimum=0, minimum_inclusive=False)
         total_users += user["num_nodes"]
     if total_users <= 0:
         raise ValueError("At least one user must be configured")
